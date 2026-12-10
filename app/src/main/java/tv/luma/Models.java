@@ -75,9 +75,12 @@ public final class Models {
         public final String id,type,name,poster,background,description,year;
         public Title(JSONObject json){this.json=json;String raw=text(json,"id");id=raw.isEmpty()?text(json,"_id"):raw;type=text(json,"type").isEmpty()?"movie":text(json,"type");name=text(json,"name");poster=text(json,"poster");background=text(json,"background");description=text(json,"description");year=text(json,"releaseInfo");}
         public String posterShape(){String shape=text(json,"posterShape").toLowerCase(Locale.ROOT);return liveType(type)?"landscape":Arrays.asList("square","landscape").contains(shape)?shape:"poster";}
-        public int cardWidth(){return "landscape".equals(posterShape())?232:"square".equals(posterShape())?157:125;}
-        public int artworkHeight(){return "landscape".equals(posterShape())?130:157;}
-        public int cardHeight(){return artworkHeight()+59;}
+        public String landscapeArtwork(){
+            String landscape=text(json,"landscapePoster");
+            if(!landscape.isEmpty())return landscape;
+            if("landscape".equals(posterShape())&&!poster.isEmpty())return poster;
+            return background.isEmpty()?poster:background;
+        }
         public List<Video> videos(){List<Video> out=new ArrayList<>();for(JSONObject v:objects(json.optJSONArray("videos")))out.add(new Video(v));out.sort(Comparator.comparingInt((Video v)->v.season).thenComparingInt(v->v.episode));return out;}
     }
     public static final class Video {

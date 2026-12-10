@@ -5,20 +5,20 @@ import android.content.Context;
 import android.graphics.*;
 import android.graphics.drawable.*;
 import android.os.Build;
-import android.os.Handler;
-import android.os.Looper;
-import android.util.LruCache;
 import android.util.TypedValue;
 import android.view.*;
 import android.widget.*;
-import java.io.*;
-import java.net.*;
-import java.util.concurrent.*;
 
 /** Shared glass material, ambient light and large-screen remote affordances. */
 public final class Glass {
     public static final int WHITE=0xfff4f8ff,MUTED=0xffaab9ce,MINT=0xffc0f4e1,BG=0xff080e1b;
     public enum Theme {
+        CINEMA("Cinema", "Graphite surfaces, vivid artwork and lavender focus.", 0xff0c0d12,
+                new int[]{0xff0c0d12, 0xff0c0d12, 0xff0c0d12},
+                new int[]{0xff1c1e28, 0xff151620},
+                0xffd3c5ff, 0xffb49beb,
+                new int[]{0xff28243a, 0xff222033, 0xff1b1b2a},
+                new int[]{0xffd3c5ff, 0xffc6b3fa, 0xffa78eda}, 0),
         AURORA("Aurora", "Teal and violet glass.", BG,
                 new int[]{0xff173d4d, 0xff332b58, 0xff103c3f},
                 new int[]{0xff203c4b, 0xff192239},
@@ -60,19 +60,16 @@ public final class Glass {
             for (Theme theme: values()) {
                 if (theme.name().equals(name)) return theme;
             }
-            return AURORA;
+            return CINEMA;
         }
     }
 
-    private static final ExecutorService IMAGES=Executors.newFixedThreadPool(4);
-    private static final ExecutorService BACKDROPS=Executors.newFixedThreadPool(2);
-    private static final Handler MAIN=new Handler(Looper.getMainLooper());
-    private static final LruCache<String,Bitmap> CACHE=new LruCache<String,Bitmap>(24*1024*1024){@Override protected int sizeOf(String k,Bitmap b){return b.getByteCount();}};
     public final Activity activity;
     public final float scale;
-    private Theme theme=Theme.AURORA;
+    private Theme theme=Theme.CINEMA;
 
     Theme theme(){return theme;}
+    int accent(){return theme==Theme.CINEMA?theme.highlight:MINT;}
 
     void setTheme(Theme value, View root) {
         theme=value;
@@ -98,6 +95,22 @@ public final class Glass {
     public void pad(View v,int horizontal,int vertical){v.setPadding(u(horizontal),u(vertical),u(horizontal),u(vertical));}
     public Drawable panel(int radius,boolean active){return new Material(u(radius),active,false);}
     public Drawable surface(int radius){GradientDrawable base=new GradientDrawable(GradientDrawable.Orientation.TL_BR,theme.surface);base.setCornerRadius(u(radius));return new LayerDrawable(new Drawable[]{base,panel(radius,false)});}
+    Drawable heroShade(boolean bottom){
+        return new GradientDrawable(){
+            private Theme applied;
+            @Override public void draw(Canvas canvas){
+                if(applied!=theme){
+                    int base=theme==Theme.CINEMA?theme.background:0xff0a1420;
+                    setOrientation(bottom?Orientation.TOP_BOTTOM:Orientation.LEFT_RIGHT);
+                    setColors(bottom?new int[]{base&0x00ffffff,base}:
+                            theme==Theme.CINEMA?new int[]{base,0xc00c0d12,0x120c0d12}:
+                                    new int[]{0xff0a1725,0xee0b1828,0x50091423});
+                    applied=theme;
+                }
+                super.draw(canvas);
+            }
+        };
+    }
     public void notice(String message){GlassNotice.show(this,message);}
     public void material(View v,int radius){v.setBackground(panel(radius,false));v.setClipToOutline(true);}
     public TextView button(String label,boolean primary,Runnable action){
@@ -111,37 +124,107 @@ public final class Glass {
     }
     public void spacer(LinearLayout l,int h){Space s=new Space(activity);l.addView(s,new LinearLayout.LayoutParams(1,u(h)));}
     public void gap(LinearLayout l,int w){Space s=new Space(activity);l.addView(s,new LinearLayout.LayoutParams(u(w),1));}
-    public ImageView image(String url,int width){ImageView image=new RemoteImage(activity);image.setScaleType(ImageView.ScaleType.CENTER_CROP);load(image,url,width);return image;}
+    public ImageView image(String url,int width){
+        return remoteImage(url,width,false);
+    }
+    ImageView posterImage(String url,int width){
+        return remoteImage(url,Math.min(width,640),true);
+    }
+    private ImageView remoteImage(String url,int width,boolean poster){
+        ImageView image=new RemoteImage(activity,poster);
+        image.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        load(image,url,width);
+        return image;
+    }
     public static void load(ImageView view,String url,int width){
-        if(view instanceof RemoteImage){((RemoteImage)view).remote(url,width);return;}
-        fetch(view,url,width);
+        load(view,url,width,false);
     }
-    private static void fetch(ImageView view,String url,int width){
-        view.setTag(url);view.setImageDrawable(null);if(url==null||url.isEmpty())return;String key=url+"@"+width;Bitmap cached=CACHE.get(key);if(cached!=null){view.setImageBitmap(cached);view.setAlpha(1f);return;}
-        (width>600?BACKDROPS:IMAGES).execute(()->{HttpURLConnection c=null;try{
-            URL target=new URL(url);if(!target.getProtocol().equals("https")&&!target.getProtocol().equals("http"))return;
-            c=(HttpURLConnection)target.openConnection();c.setConnectTimeout(8000);c.setReadTimeout(10000);c.setRequestProperty("User-Agent","LumaTV/0.3");
-            byte[] bytes;try(InputStream in=c.getInputStream();ByteArrayOutputStream out=new ByteArrayOutputStream()){byte[] buffer=new byte[8192];int n;while((n=in.read(buffer))!=-1){if(out.size()+n>12*1024*1024)return;out.write(buffer,0,n);}bytes=out.toByteArray();}
-            BitmapFactory.Options options=new BitmapFactory.Options();options.inJustDecodeBounds=true;BitmapFactory.decodeByteArray(bytes,0,bytes.length,options);int sample=1;while(options.outWidth/sample>Math.max(width,200)*2)sample*=2;
-            options.inJustDecodeBounds=false;options.inSampleSize=sample;Bitmap bitmap=BitmapFactory.decodeByteArray(bytes,0,bytes.length,options);if(bitmap==null)return;CACHE.put(key,bitmap);
-            MAIN.post(()->{if(url.equals(view.getTag())){view.setImageBitmap(bitmap);view.setAlpha(1f);}});
-        }catch(Exception ignored){}finally{if(c!=null)c.disconnect();}});
+    static void load(ImageView view,String url,int width,boolean keepPrevious){
+        if(view instanceof RemoteImage){
+            ((RemoteImage)view).remote(url,width,keepPrevious);
+            return;
+        }
+        if(!keepPrevious)view.setImageDrawable(null);
+        Object request=new Object();
+        view.setTag(request);
+        fetch(view,url,width,false,request);
     }
-    /** Only visible cards enter the download queue; off-screen catalogs cannot starve the hero. */
+    private static void fetch(ImageView view,String url,int width,boolean poster,Object request){
+        if(url==null||url.isEmpty())return;
+        ArtworkLoader.load(view.getContext(),url,width,poster,bitmap->{
+            if(request==view.getTag())view.setImageBitmap(bitmap);
+        });
+    }
+
     private static final class RemoteImage extends ImageView {
-        String url="";int width;boolean requested;ViewTreeObserver.OnPreDrawListener watcher;
-        final Rect visible=new Rect();
-        RemoteImage(Context c){super(c);}
-        void remote(String url,int width){this.url=url==null?"":url;this.width=width;requested=false;setTag(this.url);setImageDrawable(null);watch();}
-        void watch(){if(!isAttachedToWindow()||watcher!=null||url.isEmpty()||requested)return;watcher=()->{if(!requested&&isShown()&&getWidth()>0&&getGlobalVisibleRect(visible)){requested=true;getViewTreeObserver().removeOnPreDrawListener(watcher);watcher=null;fetch(this,url,width);}return true;};getViewTreeObserver().addOnPreDrawListener(watcher);invalidate();}
-        @Override protected void onAttachedToWindow(){super.onAttachedToWindow();watch();}
-        @Override protected void onDetachedFromWindow(){if(watcher!=null&&getViewTreeObserver().isAlive())getViewTreeObserver().removeOnPreDrawListener(watcher);watcher=null;super.onDetachedFromWindow();}
+        private final boolean poster;
+        private final Rect visible=new Rect();
+        private final int[] imageOrigin=new int[2],rowOrigin=new int[2];
+        private String url="";
+        private int width;
+        private HorizontalScrollView row;
+        private boolean requested;
+        private ViewTreeObserver.OnPreDrawListener watcher;
+
+        RemoteImage(Context context,boolean poster){super(context);this.poster=poster;}
+
+        void remote(String url,int width,boolean keepPrevious){
+            this.url=url==null?"":url;
+            this.width=width;
+            requested=false;
+            setTag(new Object());
+            if(!keepPrevious)setImageDrawable(null);
+            unwatch();
+            watch();
+        }
+        private boolean shouldFetch(){
+            if(!isShown()||getWidth()==0)return false;
+            if(row==null)return getGlobalVisibleRect(visible);
+            if(!row.getLocalVisibleRect(visible))return false;
+            visible.offset(-row.getScrollX(),-row.getScrollY());
+            getLocationInWindow(imageOrigin);
+            row.getLocationInWindow(rowOrigin);
+            int left=imageOrigin[0]-rowOrigin[0];
+            int top=imageOrigin[1]-rowOrigin[1];
+            if(row.getLayoutDirection()==LAYOUT_DIRECTION_RTL)visible.left-=getWidth();
+            else visible.right+=getWidth();
+            return top<visible.bottom&&top+getHeight()>visible.top
+                    &&left<visible.right&&left+getWidth()>visible.left;
+        }
+        private void watch(){
+            if(!isAttachedToWindow()||watcher!=null||url.isEmpty()||requested)return;
+            watcher=()->{
+                if(shouldFetch()){
+                    requested=true;
+                    unwatch();
+                    fetch(this,url,width,poster,getTag());
+                }
+                return true;
+            };
+            getViewTreeObserver().addOnPreDrawListener(watcher);
+            invalidate();
+        }
+        private void unwatch(){
+            if(watcher!=null&&getViewTreeObserver().isAlive())getViewTreeObserver().removeOnPreDrawListener(watcher);
+            watcher=null;
+        }
+        @Override protected void onAttachedToWindow(){
+            super.onAttachedToWindow();
+            if(poster){
+                for(ViewParent parent=getParent();parent!=null;parent=parent.getParent()){
+                    if(parent instanceof HorizontalScrollView){row=(HorizontalScrollView)parent;break;}
+                }
+            }
+            watch();
+        }
+        @Override protected void onDetachedFromWindow(){unwatch();row=null;super.onDetachedFromWindow();}
     }
     public View icon(String shape,int color,int size){if("logo".equals(shape)){ImageView logo=new ImageView(activity);logo.setImageResource(tv.luma.R.drawable.icon);logo.setLayoutParams(new LinearLayout.LayoutParams(u(size),u(size)));return logo;}Icon v=new Icon(activity,shape,color);v.setLayoutParams(new LinearLayout.LayoutParams(u(size),u(size)));return v;}
     public static void fullscreen(Activity a){a.getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_FULLSCREEN|View.SYSTEM_UI_FLAG_HIDE_NAVIGATION|View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY|View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN|View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION|View.SYSTEM_UI_FLAG_LAYOUT_STABLE);}
     private final class Ambient extends Drawable {
         final Paint p=new Paint(Paint.ANTI_ALIAS_FLAG);
         @Override public void draw(Canvas c){Rect b=getBounds();float w=b.width(),h=b.height();c.drawColor(theme.background);
+            if(theme==Theme.CINEMA)return;
             glow(c,w*.07f,h*.48f,w*.65f,theme.glow[0]);glow(c,w*.86f,h*.3f,w*.55f,theme.glow[1]);glow(c,w*.67f,h*1.08f,w*.55f,theme.glow[2]);
             p.setShader(new LinearGradient(0,0,w,h,new int[]{0x061fffff,0x001fffff,theme.sheen},null,Shader.TileMode.CLAMP));c.drawRect(b,p);p.setShader(null);
         }
@@ -152,6 +235,14 @@ public final class Glass {
         final Paint p=new Paint(Paint.ANTI_ALIAS_FLAG);final float radius;final boolean focus,primary;
         Material(float radius,boolean focus,boolean primary){this.radius=radius;this.focus=focus;this.primary=primary;}
         @Override public void draw(Canvas c){RectF r=new RectF(getBounds());r.inset(1.5f,1.5f);
+            if(theme==Theme.CINEMA){
+                p.setColor(primary?theme.highlight:focus?theme.focusFill[0]:theme.surface[0]);
+                c.drawRoundRect(r,radius,radius,p);
+                p.setStyle(Paint.Style.STROKE);p.setStrokeWidth(focus?2.7f:1.3f);
+                p.setColor(focus?theme.highlight:0x20d3c5ff);
+                c.drawRoundRect(r,radius,radius,p);p.setStyle(Paint.Style.FILL);
+                return;
+            }
             p.setStyle(Paint.Style.FILL);p.setShader(new LinearGradient(r.left,r.top,r.right,r.bottom,primary?new int[]{theme.highlight,theme.highlightEnd}:focus?theme.focusFill:new int[]{0x75435168,0x78263549,0x851b2b3b},null,Shader.TileMode.CLAMP));c.drawRoundRect(r,radius,radius,p);p.setShader(null);
             p.setStyle(Paint.Style.STROKE);p.setStrokeWidth(focus?2.7f:1.3f);p.setShader(new LinearGradient(r.left,r.top,r.right,r.bottom,focus?theme.focusStroke:new int[]{0x60f0ffff,0x12ffffff,0x30ffffff},null,Shader.TileMode.CLAMP));c.drawRoundRect(r,radius,radius,p);p.setShader(null);p.setStyle(Paint.Style.FILL);
         }

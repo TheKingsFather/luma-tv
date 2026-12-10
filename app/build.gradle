@@ -6,14 +6,23 @@ android {
         applicationId 'tv.luma'
         minSdk 26
         targetSdk 34
-        versionCode 9
-        versionName '0.7.0'
+        versionCode 12
+        versionName '0.7.3'
+        manifestPlaceholders = [appLabel: 'Luma TV']
         testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
     }
     compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
     buildTypes {
-        debug { applicationIdSuffix '.debug' }
+        debug {
+            applicationIdSuffix '.debug'
+            manifestPlaceholders = [appLabel: 'Luma TV Preview']
+        }
         release { minifyEnabled false; signingConfig signingConfigs.debug }
+        preview {
+            initWith release
+            applicationIdSuffix '.debug'
+            manifestPlaceholders = [appLabel: 'Luma TV Preview']
+        }
     }
 }
 dependencies {
