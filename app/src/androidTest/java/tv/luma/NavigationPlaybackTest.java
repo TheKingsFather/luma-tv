@@ -51,7 +51,7 @@ public class NavigationPlaybackTest {
     private View root(){return (View)field(activity,"root");}
     private void waitFor(BooleanSupplier condition)throws Exception{long end=System.currentTimeMillis()+15000;AtomicBoolean done=new AtomicBoolean();while(System.currentTimeMillis()<end){i.runOnMainSync(()->done.set(condition.getAsBoolean()));if(done.get())return;Thread.sleep(60);}fail("Timed out waiting for UI/video condition");}
     private static View find(View v,String label){if(v instanceof TextView&&label.contentEquals(((TextView)v).getText()))return v;if(v instanceof ViewGroup){ViewGroup g=(ViewGroup)v;for(int n=0;n<g.getChildCount();n++){View match=find(g.getChildAt(n),label);if(match!=null)return match;}}return null;}
-    private static View firstPoster(View v){if(v instanceof LinearLayout&&v.isClickable()&&v.getContentDescription()!=null)return v;if(v instanceof ViewGroup){ViewGroup g=(ViewGroup)v;for(int n=0;n<g.getChildCount();n++){View match=firstPoster(g.getChildAt(n));if(match!=null)return match;}}return null;}
+    private static View firstPoster(View v){if(v instanceof PosterCard)return v;if(v instanceof ViewGroup){ViewGroup g=(ViewGroup)v;for(int n=0;n<g.getChildCount();n++){View match=firstPoster(g.getChildAt(n));if(match!=null)return match;}}return null;}
     private static <T> T first(View v,Class<T> type){if(type.isInstance(v))return type.cast(v);if(v instanceof ViewGroup){ViewGroup g=(ViewGroup)v;for(int n=0;n<g.getChildCount();n++){T match=first(g.getChildAt(n),type);if(match!=null)return match;}}return null;}
     private ExoPlayer engine(){Object panel=field(activity,"playerPanel");return panel==null?null:(ExoPlayer)field(panel,"player");}
     private void playFixture()throws Exception{playFixture("tv");}
@@ -72,6 +72,114 @@ public class NavigationPlaybackTest {
         AtomicReference<View> catalog=new AtomicReference<>();onMain(()->{catalog.set(root());firstPoster(root()).performClick();});onMain(activity::onBackPressed);onMain(()->assertSame(catalog.get(),root()));
         onMain(()->invoke(activity,"showHome",new Class<?>[]{String.class},"Movies"));waitFor(()->firstPoster(root())!=null);onMain(()->invoke(activity,"showHome",new Class<?>[]{String.class},"Live"));waitFor(()->firstPoster(root())!=null);onMain(()->assertNotSame(catalog.get(),root()));
     }
+    @Test public void liveShowsSavedProvidersBeforeRefreshAndReusesRecentRows()throws Exception{
+        String previousKey=app.authKey;
+        StremioClient.Transport fixtures=app.api.transport;
+        CountDownLatch refreshStarted=new CountDownLatch(1), finishRefresh=new CountDownLatch(1);
+        AtomicInteger liveRequests=new AtomicInteger();
+        Addon configured=app.addons.get(0);
+        app.authKey="isolated-fixture";
+        app.api.transport=(url,body)->{
+            if(url.endsWith("addonCollectionGet")){
+                refreshStarted.countDown();
+                if(!finishRefresh.await(15,TimeUnit.SECONDS))throw new IOException("Fixture refresh timed out");
+                return new JSONObject().put("result",new JSONObject().put("addons",new JSONArray().put(configured.descriptor)));
+            }
+            if(url.endsWith("manifest.json"))return configured.manifest;
+            if(url.contains("/catalog/tv/"))liveRequests.incrementAndGet();
+            return fixtures.read(url,body);
+        };
+        try{
+            open();live();
+            waitFor(()->find(root(),"Fixture 0")!=null);
+            assertTrue(refreshStarted.await(5,TimeUnit.SECONDS));
+            assertEquals(1L,finishRefresh.getCount());
+            onMain(()->invoke(activity,"showHome",new Class<?>[]{String.class},"Movies"));
+            int beforeReturn=liveRequests.get();
+            live();
+            assertEquals(beforeReturn,liveRequests.get());
+        }finally{
+            app.authKey=previousKey;
+            finishRefresh.countDown();
+        }
+    }
+
+    @Test public void liveRowOrderUpdatesInPlaceAndSurvivesRelaunch()throws Exception{
+        String key="catalogOrder.Live";
+        String previous=app.settings.getString(key,null);
+        try{
+            onMain(()->app.settings.edit().remove(key).apply());
+            open();live();
+            waitFor(()->find(root(),"Fixture channels")!=null);
+            int before=requests.get();
+            onMain(()->{
+                View liveRoot=root();
+                assertTrue(top(find(liveRoot,"Fixture channels"))<top(find(liveRoot,"Late channels")));
+                find(liveRoot,"Reorder rows").performClick();
+                choose(browseDialog(),"2. Late channels");
+                choose(browseDialog(),"Move up");
+                assertNotNull(find(browseDialog().getWindow().getDecorView(),"1. Late channels"));
+                choose(browseDialog(),"Close");
+                assertSame(liveRoot,root());
+            });
+            waitFor(()->top(find(root(),"Late channels"))<top(find(root(),"Fixture channels")));
+            assertEquals(before,requests.get());
+            onMain(activity::finish);
+            open();live();
+            waitFor(()->find(root(),"Fixture channels")!=null);
+            onMain(()->assertTrue(top(find(root(),"Late channels"))<top(find(root(),"Fixture channels"))));
+        }finally{
+            onMain(()->{
+                if(previous==null)app.settings.edit().remove(key).apply();
+                else app.settings.edit().putString(key,previous).apply();
+            });
+        }
+    }
+
+    private static int top(View view){
+        int[] location=new int[2];
+        view.getLocationInWindow(location);
+        return location[1];
+    }
+
+    private Dialog browseDialog(){
+        List<?> list=(List<?>)field(activity,"browseDialogs");
+        return (Dialog)list.get(list.size()-1);
+    }
+
+    @Test public void fullPlayerKeepsControlsTogetherAndMiniUsesTheSameEngine()throws Exception{
+        open();playFixture("movie");
+        PlayerPanel panel=(PlayerPanel)field(activity,"playerPanel");
+        ExoPlayer original=engine();
+        FrameLayout transport=panel.view().findViewWithTag("luma.player.transport");
+        SeekBar seek=first(transport,SeekBar.class);
+        onMain(()->{
+            original.pause();
+            invoke(panel,"showControls",new Class<?>[]{boolean.class},true);
+            assertSame(transport,((View)field(panel,"titleLabel")).getParent());
+            assertSame(transport,find(panel.view(),"Playback").getParent());
+            assertSame(transport,find(panel.view(),"Sources").getParent());
+            assertTrue(transport.getTop()>panel.view().getHeight()/2);
+            assertTrue(seek.getBottom()<=find(transport,"Playback").getTop());
+        });
+        i.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_UP);
+        waitFor(seek::hasFocus);
+        i.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_DOWN);
+        waitFor(()->((View)field(panel,"playButton")).hasFocus());
+        capture("unified-player.png");
+        onMain(()->{
+            find(transport,"More").performClick();
+            assertEquals(activity.glass().u(400),playerDialog().getWindow().getAttributes().width);
+            choose(playerDialog(),"Mini player");
+            assertTrue(panel.isMini());
+            assertEquals(View.GONE,transport.getVisibility());
+            assertSame(original,engine());
+            activity.restorePlayer();
+            assertEquals(View.VISIBLE,transport.getVisibility());
+            assertSame(original,engine());
+        });
+    }
+
     @Test public void lateCatalogCompletesOnRetainedPageWithoutReplacingDetails()throws Exception{
         delay=true;open();assertTrue(lateStarted.await(5,TimeUnit.SECONDS));AtomicReference<View> home=new AtomicReference<>(),details=new AtomicReference<>();onMain(()->{home.set(root());firstPoster(root()).performClick();details.set(root());});releaseLate.countDown();waitFor(()->find(home.get(),"Late channel 0")!=null);onMain(()->assertSame(details.get(),root()));onMain(activity::onBackPressed);onMain(()->assertSame(home.get(),root()));
     }
@@ -163,17 +271,17 @@ public class NavigationPlaybackTest {
             open();
             onMain(()->{
                 View originalBrowse=root();
-                assertEquals(Glass.Theme.AURORA,activity.glass().theme());
-                int aurora=ambientPixel(originalBrowse);
+                assertEquals(Glass.Theme.CINEMA,activity.glass().theme());
+                int cinema=ambientPixel(originalBrowse);
                 find(root(),"⚙").performClick();
-                find(root(),"Theme · Aurora").performClick();
+                find(root(),"Theme · Cinema").performClick();
                 List<?> dialogs=(List<?>)field(activity,"browseDialogs");
                 choose((Dialog)dialogs.get(dialogs.size()-1),"Ember");
                 assertEquals(Glass.Theme.EMBER,activity.glass().theme());
                 assertTrue(find(root(),"Theme · Ember").hasFocus());
                 activity.onBackPressed();
                 assertSame(originalBrowse,root());
-                assertNotEquals(aurora,ambientPixel(root()));
+                assertNotEquals(cinema,ambientPixel(root()));
             });
             onMain(activity::finish);
             open();

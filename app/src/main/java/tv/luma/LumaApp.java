@@ -12,6 +12,7 @@ public final class LumaApp extends Application {
     public final StremioClient api=new StremioClient();
     public final AppUpdater updater=new AppUpdater();
     public final ExecutorService io=Executors.newFixedThreadPool(6);
+    final ExecutorService liveCatalogIo=Executors.newFixedThreadPool(4);
     private final ExecutorService writes=Executors.newSingleThreadExecutor();
     private final Object libraryLock=new Object();
     private final Object flushLock=new Object();
@@ -48,7 +49,7 @@ public final class LumaApp extends Application {
         addons=list;saveAddons(list);
         synchronized(libraryLock){library.clear();for(JSONObject item:items)library.put(text(item,"_id"),item);library.putAll(pending);saveLibrary();}
     }
-    /** Entering Live refreshes provider configuration without flushing library writes. */
+    /** Refresh provider configuration without flushing library writes. */
     public void refreshAddons()throws Exception{
         String key=authKey;if(key.isEmpty()){if(addons.isEmpty())refresh();return;}
         List<Addon> list=api.addons(key);if(key.equals(authKey)){addons=list;saveAddons(list);}

@@ -18,6 +18,7 @@ public final class GlassDialog extends Dialog {
     private final Glass g;
     private final LinearLayout box,actions;
     private final List<View> rows=new ArrayList<>(),buttons=new ArrayList<>();
+    private int width=740;
     private View initial;
     private ScrollView scroll;
     private TextView messageView;
@@ -44,6 +45,10 @@ public final class GlassDialog extends Dialog {
         return new GlassDialog(g,title,message).action(cancel,true,null,true).action(accept,false,action,false);
     }
     public void messageText(String text){if(messageView!=null)messageView.setText(text);}
+    GlassDialog compact(){
+        width=400;
+        return this;
+    }
     public GlassDialog input(EditText field){
         input=field;field.setId(View.generateViewId());g.spacer(box,18);box.addView(field,new LinearLayout.LayoutParams(-1,g.u(54)));initial=field;
         field.setOnKeyListener((view,key,event)->{if(key==KeyEvent.KEYCODE_DPAD_DOWN&&!buttons.isEmpty()){if(event.getAction()==KeyEvent.ACTION_DOWN)buttons.get(0).requestFocus();return true;}return false;});
@@ -81,7 +86,7 @@ public final class GlassDialog extends Dialog {
     }
     @Override public void show(){
         if(g.activity.isFinishing()||g.activity.isDestroyed())return;
-        super.show();Window window=getWindow();if(window!=null){window.setBackgroundDrawable(new ColorDrawable(android.graphics.Color.TRANSPARENT));window.setLayout(g.u(740),-2);window.setGravity(Gravity.CENTER);window.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);window.setDimAmount(.72f);window.getDecorView().setSystemUiVisibility(g.activity.getWindow().getDecorView().getSystemUiVisibility());}
+        super.show();Window window=getWindow();if(window!=null){window.setBackgroundDrawable(new ColorDrawable(android.graphics.Color.TRANSPARENT));window.setLayout(g.u(width),-2);window.setGravity(Gravity.CENTER);window.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);window.setDimAmount(.72f);window.getDecorView().setSystemUiVisibility(g.activity.getWindow().getDecorView().getSystemUiVisibility());}
         for(int n=0;n<rows.size();n++){View row=rows.get(n);row.setNextFocusLeftId(row.getId());row.setNextFocusRightId(row.getId());row.setNextFocusUpId(rows.get(Math.max(0,n-1)).getId());row.setNextFocusDownId(n+1<rows.size()?rows.get(n+1).getId():buttons.get(0).getId());}
         for(int n=0;n<buttons.size();n++){View button=buttons.get(n);button.setNextFocusLeftId(buttons.get(Math.max(0,n-1)).getId());button.setNextFocusRightId(buttons.get(Math.min(buttons.size()-1,n+1)).getId());button.setNextFocusDownId(button.getId());button.setNextFocusUpId(rows.isEmpty()?(input==null?button.getId():input.getId()):rows.get(rows.size()-1).getId());}
         if(input!=null&&!buttons.isEmpty()){input.setNextFocusDownId(buttons.get(0).getId());input.setNextFocusUpId(input.getId());}
