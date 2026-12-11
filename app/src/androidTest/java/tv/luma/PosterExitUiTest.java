@@ -4,7 +4,6 @@ import android.app.Dialog;
 import android.app.Instrumentation;
 import android.content.Intent;
 import android.graphics.Bitmap;
-import android.graphics.Color;
 import android.graphics.Canvas;
 import android.graphics.Paint;
 import android.view.*;
@@ -14,8 +13,17 @@ import androidx.test.platform.app.InstrumentationRegistry;
 import org.json.JSONObject;
 import org.junit.*;
 import org.junit.runner.RunWith;
+import java.io.BufferedReader;
+import java.io.ByteArrayOutputStream;
 import java.io.File;
+import java.io.InputStreamReader;
 import java.io.FileOutputStream;
+import java.net.InetAddress;
+import java.net.ServerSocket;
+import java.net.Socket;
+import java.nio.charset.StandardCharsets;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.BooleanSupplier;
 import static org.junit.Assert.*;
@@ -37,56 +45,115 @@ public class PosterExitUiTest {
         long end=System.currentTimeMillis()+5000;AtomicBoolean value=new AtomicBoolean();
         while(System.currentTimeMillis()<end){i.runOnMainSync(()->value.set(condition.getAsBoolean()));if(value.get())return;Thread.sleep(40);}fail("UI condition timed out");
     }
-    private PosterCard card(String type)throws Exception{
-        Models.Title title=new Models.Title(new JSONObject().put("id","fixture").put("name","Blue Horizon").put("type",type).put("releaseInfo","2026").put("imdbRating","8.1"));
-        PosterCard card=new PosterCard(g,title,null,()->{},null);
-        try{
-            java.lang.reflect.Field field=PosterCard.class.getDeclaredField("backdrop");field.setAccessible(true);
-            Bitmap art=Bitmap.createBitmap(640,360,Bitmap.Config.ARGB_8888);Canvas canvas=new Canvas(art);canvas.drawColor(0xff225b70);
-            Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG);paint.setColor(0xff9cb9bd);canvas.drawCircle(440,100,55,paint);paint.setColor(0xff14283b);canvas.drawRect(0,230,640,360,paint);
-            ((ImageView)field.get(card)).setImageBitmap(art);
-        }catch(Exception e){throw new AssertionError(e);}
+    private PosterCard card(String name,String type,int color)throws Exception{
+        Models.Title title=new Models.Title(new JSONObject().put("id",name).put("name",name).put("type",type));
+        PosterCard card=new PosterCard(g,title,null,()->{});
+        Bitmap art=Bitmap.createBitmap(640,360,Bitmap.Config.ARGB_8888);
+        Canvas canvas=new Canvas(art);canvas.drawColor(color);
+        Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG);
+        paint.setColor(0x80c5ddea);canvas.drawCircle(450,105,53,paint);
+        paint.setColor(0x80202738);canvas.drawRect(0,245,640,360,paint);
+        ((ImageView)card.getChildAt(0)).setImageBitmap(art);
         return card;
     }
-    @Test public void delayedFocusExpandsAndLosingFocusRestoresPoster()throws Exception{
-        final PosterCard[] cards=new PosterCard[2];
+
+    @Test public void focusKeepsLandscapeCardsAndTheirNeighborsInPlace()throws Exception{
+        final PosterCard[] cards=new PosterCard[3];
+        final int[] left=new int[cards.length];
         onMain(()->{try{
-            HorizontalScrollView scroll=new HorizontalScrollView(activity);LinearLayout row=g.row();scroll.addView(row);g.at(activity.surface,scroll,700,240,60,100);
-            for(int n=0;n<2;n++){cards[n]=card("movie");row.addView(cards[n],new LinearLayout.LayoutParams(cards[n].collapsedWidth(),g.u(216)));g.gap(row,18);}
-            cards[0].requestFocus();assertFalse(cards[0].isExpanded());
+            LinearLayout row=g.row();g.at(activity.surface,row,1000,200,60,100);
+            cards[0]=card("Blue Horizon","movie",0xff225b70);
+            cards[1]=card("Kindred","series",0xff645276);
+            cards[2]=card("Live Now","tv",0xff467564);
+            for(PosterCard card:cards){
+                row.addView(card,new LinearLayout.LayoutParams(g.u(PosterCard.WIDTH),g.u(PosterCard.HEIGHT)));
+                g.gap(row,17);
+            }
         }catch(Exception e){throw new AssertionError(e);}});
-        waitFor(()->cards[0].isExpanded()&&cards[0].getWidth()>cards[0].collapsedWidth()*2);
-        capture("poster-expansion-fixture.png");
-        onMain(()->{assertEquals(g.u(216),cards[0].getHeight());cards[1].requestFocus();});
-        waitFor(()->!cards[0].isExpanded()&&cards[0].getWidth()==cards[0].collapsedWidth());
-        onMain(()->cards[0].requestFocus());Thread.sleep(80);onMain(()->cards[1].requestFocus());Thread.sleep(400);
-        onMain(()->assertFalse(cards[0].isExpanded()));
+        onMain(()->{
+            for(int n=0;n<cards.length;n++)left[n]=cards[n].getLeft();
+            assertTrue(cards[0].requestFocus());
+        });
+        i.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_RIGHT);
+        waitFor(()->cards[1].hasFocus());
+        capture("landscape-cards-fixture.png");
+        onMain(()->{
+            for(int n=0;n<cards.length;n++){
+                assertEquals(left[n],cards[n].getLeft());
+                assertEquals(g.u(PosterCard.WIDTH),cards[n].getWidth());
+                assertEquals(g.u(PosterCard.HEIGHT),cards[n].getHeight());
+                assertEquals(1f,cards[n].getScaleX(),0f);
+                assertEquals(n==1?255:0,cards[n].getForeground().getAlpha());
+            }
+            assertTrue(cards[1].getRight()<cards[2].getLeft());
+        });
     }
-    @Test public void landscapeCardsKeepTheirDimensions()throws Exception{
-        final PosterCard[] c=new PosterCard[1];onMain(()->{try{c[0]=card("tv");g.at(activity.surface,c[0],232,189,60,100);c[0].requestFocus();}catch(Exception e){throw new AssertionError(e);}});
-        Thread.sleep(700);onMain(()->{assertFalse(c[0].isExpanded());assertEquals(g.u(232),c[0].getWidth());});
-    }
-    @Test public void horizontalRowRevealsTheExpandedTrailingCard()throws Exception{
-        final PosterCard[] last=new PosterCard[1];final HorizontalScrollView[] scroll=new HorizontalScrollView[1];
+
+    @Test public void dpadScrollsTheTrailingLandscapeCardIntoView()throws Exception{
+        final PosterCard[] last=new PosterCard[1];
+        final HorizontalScrollView[] scroll=new HorizontalScrollView[1];
         onMain(()->{try{
-            scroll[0]=new HorizontalScrollView(activity);LinearLayout row=g.row();scroll[0].addView(row);g.at(activity.surface,scroll[0],500,240,60,100);
-            for(int n=0;n<6;n++){PosterCard c=card("movie");row.addView(c,new LinearLayout.LayoutParams(c.collapsedWidth(),g.u(216)));g.gap(row,18);last[0]=c;}
-            last[0].requestFocus();
+            scroll[0]=new HorizontalScrollView(activity);
+            LinearLayout row=g.row();scroll[0].addView(row);g.at(activity.surface,scroll[0],600,200,60,100);
+            for(int n=0;n<4;n++){
+                PosterCard card=card("Title "+n,"movie",0xff225b70);
+                row.addView(card,new LinearLayout.LayoutParams(g.u(PosterCard.WIDTH),g.u(PosterCard.HEIGHT)));
+                g.gap(row,17);
+                if(n==0)card.requestFocus();
+                last[0]=card;
+            }
         }catch(Exception e){throw new AssertionError(e);}});
-        waitFor(()->last[0].isExpanded()&&last[0].getWidth()>last[0].collapsedWidth()*2&&scroll[0].getScrollX()>0);
-        Thread.sleep(350);onMain(()->assertTrue(last[0].getLeft()-scroll[0].getScrollX()+last[0].getWidth()<=scroll[0].getWidth()+2));
+        for(int n=0;n<3;n++)i.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_RIGHT);
+        waitFor(()->last[0].hasFocus()&&last[0].getRight()-scroll[0].getScrollX()<=scroll[0].getWidth());
+        onMain(()->assertTrue(scroll[0].getScrollX()>0));
     }
-    @Test public void gridPreviewStaysWithinItsRowAndPreservesSlotWidth()throws Exception{
-        final PosterCard[] c=new PosterCard[1];final FrameLayout[] slot=new FrameLayout[1];final LinearLayout[] row=new LinearLayout[1];
-        onMain(()->{try{
-            row[0]=g.row();row[0].setPadding(0,0,0,0);g.at(activity.surface,row[0],600,216,60,100);
-            row[0].addView(new View(activity),new LinearLayout.LayoutParams(g.u(450),1));
-            slot[0]=new FrameLayout(activity);slot[0].setClipChildren(false);row[0].addView(slot[0],new LinearLayout.LayoutParams(g.u(125),g.u(216)));
-            c[0]=card("movie");c[0].useGridSlot(slot[0]);slot[0].addView(c[0],new FrameLayout.LayoutParams(g.u(125),g.u(216)));c[0].requestFocus();
-        }catch(Exception e){throw new AssertionError(e);}});
-        waitFor(()->c[0].isExpanded()&&c[0].getWidth()>g.u(270));
-        onMain(()->{assertEquals(g.u(125),slot[0].getWidth());assertTrue(slot[0].getLeft()+c[0].getTranslationX()+c[0].getWidth()<=row[0].getWidth()+1);});
+    @Test public void artworkWarmsTheNextCardAndSharesDuplicateDownloads()throws Exception{
+        Bitmap sample=Bitmap.createBitmap(20,12,Bitmap.Config.ARGB_8888);
+        ByteArrayOutputStream png=new ByteArrayOutputStream();
+        sample.compress(Bitmap.CompressFormat.PNG,100,png);
+        sample.recycle();
+        byte[] image=png.toByteArray();
+        Map<String,Integer> requests=new ConcurrentHashMap<>();
+        try(ServerSocket server=new ServerSocket(0,8,InetAddress.getByName("127.0.0.1"))){
+            Thread handler=new Thread(()->{
+                while(!server.isClosed()){
+                    try(Socket client=server.accept()){
+                        BufferedReader input=new BufferedReader(new InputStreamReader(client.getInputStream(),StandardCharsets.US_ASCII));
+                        String first=input.readLine();
+                        if(first==null)continue;
+                        requests.merge(first.split(" ")[1],1,Integer::sum);
+                        String line;
+                        while((line=input.readLine())!=null&&!line.isEmpty()){}
+                        client.getOutputStream().write(("HTTP/1.1 200 OK\r\nContent-Type: image/png\r\nContent-Length: "+image.length+"\r\nConnection: close\r\n\r\n").getBytes(StandardCharsets.US_ASCII));
+                        client.getOutputStream().write(image);
+                    }catch(java.io.IOException e){if(!server.isClosed())throw new AssertionError(e);}
+                }
+            },"artwork-fixture");
+            handler.start();
+            String host="http://127.0.0.1:"+server.getLocalPort();
+            ImageView[] artwork=new ImageView[4];
+            HorizontalScrollView[] viewport=new HorizontalScrollView[1];
+            onMain(()->{
+                viewport[0]=new HorizontalScrollView(activity);
+                LinearLayout row=g.row();viewport[0].addView(row);
+                g.at(activity.surface,viewport[0],535,160,60,100);
+                String[] resources={"/shared","/shared","/near","/far"};
+                for(int n=0;n<resources.length;n++){
+                    artwork[n]=g.posterImage(host+resources[n],g.u(PosterCard.WIDTH));
+                    row.addView(artwork[n],new LinearLayout.LayoutParams(g.u(PosterCard.WIDTH),g.u(PosterCard.HEIGHT)));
+                    g.gap(row,17);
+                }
+            });
+            waitFor(()->artwork[0].getDrawable()!=null&&artwork[1].getDrawable()!=null&&artwork[2].getDrawable()!=null);
+            assertEquals(Integer.valueOf(1),requests.get("/shared"));
+            assertEquals(Integer.valueOf(1),requests.get("/near"));
+            assertFalse(requests.containsKey("/far"));
+            onMain(()->viewport[0].scrollTo(g.u(570),0));
+            waitFor(()->artwork[3].getDrawable()!=null);
+            assertEquals(Integer.valueOf(1),requests.get("/far"));
+        }
     }
+
     @Test public void exitDialogDefaultsToStayAndBackDoesNotExit()throws Exception{
         AtomicBoolean exited=new AtomicBoolean();onMain(()->dialog=ExitDialog.show(g,()->exited.set(true)));
         waitFor(()->dialog.getCurrentFocus() instanceof TextView);
