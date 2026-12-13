@@ -43,6 +43,8 @@ final class PlayerMenuDialog extends Dialog {
         decor.setPadding(0,g.u(18),g.u(18),g.u(18));
     }
 
+    View currentPage(){return pages.getChildAt(pages.getChildCount()-1);}
+
     void push(String title,String message,List<GlassDialog.Choice> items,int selected,IntConsumer action){
         boolean nested=pages.getChildCount()>0;
         if(nested){

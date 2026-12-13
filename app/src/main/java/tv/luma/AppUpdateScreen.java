@@ -3,8 +3,6 @@ package tv.luma;
 import android.app.Activity;
 import android.content.*;
 import android.os.*;
-import android.text.InputType;
-import android.widget.EditText;
 import java.io.*;
 import java.util.concurrent.*;
 import java.util.function.Consumer;
@@ -41,7 +39,6 @@ final class AppUpdateScreen {
     private int busy(String message){stop();cancellation=new AppUpdater.Cancellation();int id=generation;show(new GlassDialog(g,"App updates",message).action("Cancel",false,null,true));return id;}
     private void discard(){if(staged!=null){staged.delete();staged=null;}release=null;}
     private void error(Exception error){
-        if(error instanceof AppUpdater.AuthenticationRequired){client.token="";tokenPrompt();return;}
         String message=error instanceof AppUpdater.UpdateException?error.getMessage():"The update could not finish. Check your connection and available space, then try again.";
         show(GlassDialog.message(g,"App updates",message));
     }
@@ -49,16 +46,6 @@ final class AppUpdateScreen {
         discard();int id=busy("Checking GitHub for a new version…");
         AppUpdater.Cancellation cancel=cancellation;
         work=app.io.submit(()->{try{AppUpdater.Release update=client.check(UpdatePackage.currentVersion(owner),cancel);main.post(()->{if(!active(id))return;if(update==null)show(GlassDialog.message(g,"App updates","You’re up to date. Installed version: "+UpdatePackage.currentVersion(owner)+"."));else available(update);});}catch(Exception e){main.post(()->{if(active(id))error(e);});}});
-    }
-    private void tokenPrompt(){
-        EditText token=new EditText(owner);token.setSingleLine(true);token.setTextColor(Glass.WHITE);token.setHintTextColor(Glass.MUTED);token.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX,g.u(16));g.pad(token,16,10);g.material(token,14);
-        token.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);token.setHint("GitHub token");token.setContentDescription("GitHub token, Contents Read for luma-tv");
-        token.setTag("luma.update.token");token.setSaveEnabled(false);token.setImportantForAutofill(android.view.View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS);
-        token.setDefaultFocusHighlightEnabled(false);token.setOnFocusChangeListener((view,focused)->view.setBackground(g.panel(14,focused)));
-        token.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_DONE|android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);
-        GlassDialog next=new GlassDialog(g,"Release access","Your GitHub repository is private. Enter a token with Contents: Read access to TheKingsFather/luma-tv. It is used only for this app session.").input(token)
-            .action("Cancel",false,null,false).action("Check with token",true,()->{String value=token.getText().toString().trim();if(value.isEmpty()){tokenPrompt();return;}client.token=value;check();},false);
-        show(next);
     }
     private void available(AppUpdater.Release update){
         show(new GlassDialog(g,"Update available","Luma TV "+update.version+" is available. Installed: "+UpdatePackage.currentVersion(owner)+". Download size: "+String.format(java.util.Locale.ROOT,"%.1f MB",update.size/1048576.0)+".")

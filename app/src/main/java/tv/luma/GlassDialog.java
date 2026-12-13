@@ -44,6 +44,10 @@ public final class GlassDialog extends Dialog {
         return new GlassDialog(g,title,message).action(cancel,true,null,true).action(accept,false,action,false);
     }
     public void messageText(String text){if(messageView!=null)messageView.setText(text);}
+    GlassDialog focusRow(int index){
+        if(index>=0&&index<rows.size())initial=rows.get(index);
+        return this;
+    }
     public GlassDialog input(EditText field){
         input=field;field.setId(View.generateViewId());g.spacer(box,18);box.addView(field,new LinearLayout.LayoutParams(-1,g.u(54)));initial=field;
         field.setOnKeyListener((view,key,event)->{if(key==KeyEvent.KEYCODE_DPAD_DOWN&&!buttons.isEmpty()){if(event.getAction()==KeyEvent.ACTION_DOWN)buttons.get(0).requestFocus();return true;}return false;});

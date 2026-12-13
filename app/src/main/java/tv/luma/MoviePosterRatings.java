@@ -27,6 +27,7 @@ final class MoviePosterRatings {
     private final Rect visible=new Rect();
     private final ViewTreeObserver.OnPreDrawListener drawListener=this::loadVisible;
     private boolean closed;
+    boolean enabled=true;
 
     MoviePosterRatings(View browser,StremioClient api){
         this.browser=browser;
@@ -50,7 +51,7 @@ final class MoviePosterRatings {
     }
 
     private boolean loadVisible(){
-        if(closed||waiting.isEmpty()||inFlight.size()>=MAX_REQUESTS
+        if(!enabled||closed||waiting.isEmpty()||inFlight.size()>=MAX_REQUESTS
                 ||!browser.isShown()||browser.getWindowVisibility()!=View.VISIBLE)return true;
         long now=SystemClock.elapsedRealtime();
         for(Map.Entry<PosterCard,String> entry:waiting.entrySet()){

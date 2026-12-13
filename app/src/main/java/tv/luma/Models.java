@@ -31,9 +31,12 @@ public final class Models {
         public Addon(JSONObject descriptor) {
             this.descriptor=descriptor;
             manifest=descriptor.optJSONObject("manifest") == null ? new JSONObject() : descriptor.optJSONObject("manifest");
-            name=text(manifest,"name");
+            name=NetworkPrivacy.display(text(manifest,"name"));
             String transport=text(descriptor,"transportUrl");
             base=transport.endsWith("/manifest.json") ? transport.substring(0,transport.length()-14) : transport.replaceAll("/$", "");
+        }
+        String searchKey(){
+            return "search."+UUID.nameUUIDFromBytes(base.getBytes(java.nio.charset.StandardCharsets.UTF_8));
         }
         public boolean supports(String resource, String type, String id) {
             JSONArray resources=manifest.optJSONArray("resources");
@@ -107,11 +110,11 @@ public final class Models {
         public final JSONObject json;
         public final String name,description,url,provider;
         public final Map<String,String> headers=new LinkedHashMap<>();
-        public Stream(JSONObject j,String provider){json=j;this.provider=provider;name=text(j,"name").isEmpty()?provider:text(j,"name");description=text(j,"description").isEmpty()?text(j,"title"):text(j,"description");url=text(j,"url");JSONObject hints=j.optJSONObject("behaviorHints");JSONObject proxy=hints==null?null:hints.optJSONObject("proxyHeaders");JSONObject request=proxy==null?null:proxy.optJSONObject("request");if(request!=null)for(Iterator<String> it=request.keys();it.hasNext();){String key=it.next();headers.put(key,text(request,key));}}
+        public Stream(JSONObject j,String provider){json=j;this.provider=NetworkPrivacy.display(provider);name=NetworkPrivacy.display(text(j,"name").isEmpty()?provider:text(j,"name"));description=NetworkPrivacy.display(text(j,"description").isEmpty()?text(j,"title"):text(j,"description"));url=text(j,"url");JSONObject hints=j.optJSONObject("behaviorHints");JSONObject proxy=hints==null?null:hints.optJSONObject("proxyHeaders");JSONObject request=proxy==null?null:proxy.optJSONObject("request");if(request!=null)for(Iterator<String> it=request.keys();it.hasNext();){String key=it.next();headers.put(key,text(request,key));}}
         public boolean playable(){return url.startsWith("https://") || url.startsWith("http://");}
     }
     public static final class StreamResult {
         public final List<Stream> streams=new ArrayList<>();
-        public int torrents,external,failedProviders;
+        public int torrents,external,failedProviders,blocked;
     }
 }

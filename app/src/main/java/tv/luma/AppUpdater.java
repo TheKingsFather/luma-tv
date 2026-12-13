@@ -11,13 +11,12 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.IntConsumer;
 import java.util.function.BooleanSupplier;
 
-/** Release-only updates. Credentials go only to this repository's GitHub API. */
+/** Public GitHub releases only. No account credentials are required. */
 public final class AppUpdater {
     static final String API="https://api.github.com/repos/TheKingsFather/luma-tv";
     static final long MAX_APK=128L*1024*1024;
-    public volatile String token=""; // Session-only; never written into preferences or the APK.
     Transport transport=new HttpTransport();
-    interface Transport { Response open(String path,String token,boolean binary)throws IOException; }
+    interface Transport { Response open(String path,boolean binary)throws IOException; }
     interface Connections { HttpURLConnection open(URL url)throws IOException; }
     static final class Response implements AutoCloseable {
         final InputStream body;private final Runnable close;
@@ -33,9 +32,6 @@ public final class AppUpdater {
         void cancel(){Response current;synchronized(this){canceled=true;current=response;response=null;}if(current!=null)try{current.close();}catch(IOException|RuntimeException ignored){}}
     }
     public static class UpdateException extends IOException { UpdateException(String message){super(message);} }
-    public static final class AuthenticationRequired extends UpdateException {
-        AuthenticationRequired(){super("GitHub could not read releases. This private repository needs a token with Contents: Read access.");}
-    }
     public static final class Release {
         public final String version,digest;public final long id,size;
         Release(String version,long id,long size,String digest){this.version=version;this.id=id;this.size=size;this.digest=digest;}
@@ -64,7 +60,7 @@ public final class AppUpdater {
     public Release check(String current)throws IOException{return check(current,new Cancellation());}
     Release check(String current,Cancellation cancel)throws IOException{
         if(cancel.getAsBoolean())throw new InterruptedIOException("Update canceled");
-        String access=token;try(Response response=transport.open("/releases/latest",access,false)){
+        try(Response response=transport.open("/releases/latest",false)){
             cancel.attach(response);
             ByteArrayOutputStream data=new ByteArrayOutputStream();byte[] buffer=new byte[8192];int count;
             while((count=response.body.read(buffer))!=-1){if(cancel.getAsBoolean())throw new InterruptedIOException("Update canceled");if(data.size()+count>1024*1024)throw new UpdateException("GitHub returned an unreadable release.");data.write(buffer,0,count);}
@@ -74,7 +70,7 @@ public final class AppUpdater {
     public File download(Release release,File folder,BooleanSupplier canceled,IntConsumer progress)throws IOException{
         if(!folder.isDirectory()&&!folder.mkdirs())throw new UpdateException("There is not enough space to save the update.");
         File partial=File.createTempFile("luma-",".part",folder),complete=null;boolean saved=false;
-        try(Response response=transport.open("/releases/assets/"+release.id,token,true)){
+        try(Response response=transport.open("/releases/assets/"+release.id,true)){
             if(canceled instanceof Cancellation)((Cancellation)canceled).attach(response);
             MessageDigest digest;try{digest=MessageDigest.getInstance("SHA-256");}catch(NoSuchAlgorithmException impossible){throw new AssertionError(impossible);}
             long size=0;int previous=-1;byte[] buffer=new byte[65536];int count;
@@ -101,22 +97,22 @@ public final class AppUpdater {
             if(!"https".equals(url.getProtocol())||url.getUserInfo()!=null||url.getPort()!=-1&&url.getPort()!=443)return false;
             return Arrays.asList("api.github.com","release-assets.githubusercontent.com","objects.githubusercontent.com","github.com").contains(url.getHost().toLowerCase(Locale.ROOT));
         }
-        public Response open(String path,String token,boolean binary)throws IOException{
+        public Response open(String path,boolean binary)throws IOException{
             if(!path.equals("/releases/latest")&&!path.matches("/releases/assets/[1-9][0-9]*"))throw new UpdateException("Invalid update request.");
-            if(token.length()>2048||token.matches("(?s).*\\s.*"))throw new AuthenticationRequired();
-            URL url=new URL(API+path);boolean credentials=true;
+            URL url=new URL(API+path);
             for(int attempt=0;attempt<5;attempt++){
                 if(!allowed(url))throw new UpdateException("GitHub returned an unsupported download location.");
+                NetworkPrivacy.contact(url.getHost());
                 HttpURLConnection connection=connections.open(url);boolean handedOff=false;
                 try{
                     connection.setInstanceFollowRedirects(false);connection.setConnectTimeout(10000);connection.setReadTimeout(30000);
                     connection.setRequestProperty("User-Agent","Luma-TV-Updater");connection.setRequestProperty("Accept",binary?"application/octet-stream":"application/vnd.github+json");
-                    if(credentials){connection.setRequestProperty("X-GitHub-Api-Version","2022-11-28");if(!token.isEmpty())connection.setRequestProperty("Authorization","Bearer "+token);}
+                    if("api.github.com".equals(url.getHost()))connection.setRequestProperty("X-GitHub-Api-Version","2022-11-28");
                     int status=connection.getResponseCode();
-                    if(status==401||status==403||status==404)throw new AuthenticationRequired();
+                    if(status==401||status==403||status==404)throw new UpdateException("GitHub could not serve this public release. Try again later.");
                     if(status==301||status==302||status==303||status==307||status==308){
                         String location=connection.getHeaderField("Location");if(location==null)throw new UpdateException("GitHub could not start the download.");
-                        URL next=new URL(url,location);credentials=credentials&&"api.github.com".equals(next.getHost())&&next.getPath().startsWith("/repos/TheKingsFather/luma-tv/");url=next;continue;
+                        url=new URL(url,location);continue;
                     }
                     if(status!=200)throw new UpdateException("GitHub could not complete the update request. Try again later.");
                     InputStream input=connection.getInputStream();handedOff=true;return new Response(input,connection::disconnect);

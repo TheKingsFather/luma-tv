@@ -29,21 +29,21 @@ public class AppUpdaterUiTest {
     private final Instrumentation i=InstrumentationRegistry.getInstrumentation();
     private final LumaApp app=(LumaApp)i.getTargetContext().getApplicationContext();
     private MainActivity activity;private AppUpdater.Transport oldTransport;private StremioClient.Transport oldApi;
-    private String oldToken;private List<Models.Addon> oldAddons;private boolean oldGuest;
+    private List<Models.Addon> oldAddons;private boolean oldGuest;
     private static final class Installer implements AppUpdateScreen.Installer {
         boolean allowed;int permissions,installs;File apk;
         public boolean allowed(){return allowed;}public void permission(){permissions++;}public void install(File file){installs++;apk=file;}
     }
     @Before public void setup()throws Exception{
         Assume.assumeFalse("Updater fixtures require an unpaired debug app",app.connected());
-        oldTransport=app.updater.transport;oldToken=app.updater.token;oldApi=app.api.transport;oldAddons=app.addons;oldGuest=app.guest;
-        app.updater.token="";app.guest=true;app.addons=Collections.emptyList();app.api.transport=(url,body)->new JSONObject().put("metas",new JSONArray());
+        oldTransport=app.updater.transport;oldApi=app.api.transport;oldAddons=app.addons;oldGuest=app.guest;
+        app.guest=true;app.addons=Collections.emptyList();app.api.transport=(url,body)->new JSONObject().put("metas",new JSONArray());
         activity=(MainActivity)i.startActivitySync(new Intent(app,MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
         onMain(()->{try{Method method=MainActivity.class.getDeclaredMethod("showSettings");method.setAccessible(true);method.invoke(activity);}catch(Exception e){throw new AssertionError(e);}});
     }
     @After public void cleanup(){
         if(activity!=null)onMain(activity::finish);
-        if(oldTransport!=null){app.updater.transport=oldTransport;app.updater.token=oldToken;app.api.transport=oldApi;app.addons=oldAddons;app.guest=oldGuest;}
+        if(oldTransport!=null){app.updater.transport=oldTransport;app.api.transport=oldApi;app.addons=oldAddons;app.guest=oldGuest;}
         File[] files=new File(app.getCacheDir(),"updates").listFiles();if(files!=null)for(File file:files)file.delete();
     }
     private void onMain(Runnable action){i.runOnMainSync(action);i.waitForIdleSync();}
@@ -60,20 +60,16 @@ public class AppUpdaterUiTest {
         return new JSONObject().put("tag_name","v"+next).put("assets",new JSONArray().put(new JSONObject().put("id",777).put("name","Luma-TV-"+next+".apk").put("size",apk.length).put("digest","sha256:"+sha(apk))));
     }
     private void feed(byte[] apk,JSONObject metadata){
-        byte[] json=metadata.toString().getBytes(StandardCharsets.UTF_8);app.updater.transport=(path,token,binary)->new AppUpdater.Response(new ByteArrayInputStream(binary?apk:json),()->{});
+        byte[] json=metadata.toString().getBytes(StandardCharsets.UTF_8);app.updater.transport=(path,binary)->new AppUpdater.Response(new ByteArrayInputStream(binary?apk:json),()->{});
     }
-    @Test public void livePrivateReleaseCheckShowsTheAccessPrompt()throws Exception{
-        app.updater.transport=new AppUpdater.HttpTransport();check();waitFor(()->find(dialog(),"Release access")!=null,45000);
-        onMain(()->{EditText token=dialog().findViewWithTag("luma.update.token");assertNotNull(token);assertFalse(token.isSaveEnabled());assertTrue(token.hasFocus());});capture("update-access.png");
+    @Test public void livePublicReleaseCheckNeedsNoCredentials()throws Exception{
+        app.updater.transport=new AppUpdater.HttpTransport();check();
+        waitFor(()->contains(dialog(),"You’re up to date")||find(dialog(),"Update available")!=null,45000);
     }
-    @Test public void tokenInputSupportsRemoteNavigationAndStaysInMemory()throws Exception{
-        JSONObject current=new JSONObject().put("tag_name","v"+UpdatePackage.currentVersion(app));byte[] json=current.toString().getBytes(StandardCharsets.UTF_8);
-        app.updater.transport=(path,token,binary)->{if(token.isEmpty())throw new AppUpdater.AuthenticationRequired();assertEquals("fixture-read-token",token);return new AppUpdater.Response(new ByteArrayInputStream(json),()->{});};
-        check();title("Release access");onMain(()->((EditText)dialog().findViewWithTag("luma.update.token")).setText("fixture-read-token"));
-        i.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_DOWN);i.waitForIdleSync();onMain(()->assertEquals("Cancel",((TextView)screen().dialog.getCurrentFocus()).getText().toString()));
-        i.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_UP);i.waitForIdleSync();onMain(()->assertTrue(dialog().findViewWithTag("luma.update.token").hasFocus()));
-        choose("Check with token");waitFor(()->contains(dialog(),"You’re up to date"),15000);
-        onMain(()->{assertEquals("fixture-read-token",app.updater.token);assertFalse(app.settings.getAll().containsValue("fixture-read-token"));});
+    @Test public void accessFailureNeverAsksForCredentials()throws Exception{
+        app.updater.transport=(path,binary)->{throw new AppUpdater.UpdateException("Try again later.");};
+        check();waitFor(()->contains(dialog(),"Try again later."),15000);
+        onMain(()->assertNull(dialog().findViewWithTag("luma.update.token")));
     }
     @Test public void verifiedApkPermissionAndInstallerHandoffKeepPrivateFilesScoped()throws Exception{
         byte[] apk=fixture("candidate");feed(apk,metadata(apk));check();title("Update available");capture("update-available.png");
@@ -99,7 +95,7 @@ public class AppUpdaterUiTest {
     }
     @Test public void cancelingDownloadClosesItAndDoesNotReopenTheDialog()throws Exception{
         byte[] apk=fixture("candidate"),json=metadata(apk).toString().getBytes(StandardCharsets.UTF_8);CountDownLatch opened=new CountDownLatch(1);AtomicInteger closed=new AtomicInteger();
-        app.updater.transport=(path,token,binary)->{
+        app.updater.transport=(path,binary)->{
             if(!binary)return new AppUpdater.Response(new ByteArrayInputStream(json),()->{});
             InputStream slow=new InputStream(){final ByteArrayInputStream source=new ByteArrayInputStream(apk);public int read()throws IOException{byte[] b=new byte[1];return read(b,0,1)<0?-1:b[0]&255;}public int read(byte[] b,int off,int length)throws IOException{opened.countDown();try{Thread.sleep(60);}catch(InterruptedException e){throw new InterruptedIOException("Canceled");}return source.read(b,off,Math.min(length,512));}};
             return new AppUpdater.Response(slow,closed::incrementAndGet);

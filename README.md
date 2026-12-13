@@ -1,8 +1,17 @@
 # Luma TV
 
-Luma TV **0.8.0** is a native Android TV client with Stremio QR pairing and D-pad navigation. It supports Android 8.0 and later.
+Luma TV **0.8.1** is a native Android TV client with Stremio QR pairing and D-pad navigation. It supports Android 8.0 and later.
 
-[Download Luma TV 0.8.0](https://github.com/TheKingsFather/luma-tv/releases/download/v0.8.0/Luma-TV-0.8.0.apk) · [Source](https://github.com/TheKingsFather/luma-tv)
+[Download Luma TV 0.8.1](https://github.com/TheKingsFather/luma-tv/releases/download/v0.8.1/Luma-TV-0.8.1.apk) · [Source](https://github.com/TheKingsFather/luma-tv)
+
+## New in 0.8.1
+
+Open **Settings → Privacy** to choose which add-ons receive searches, turn off missing IMDb score lookups, clear artwork, or see the first 32 hosts contacted during an optional monitoring session. The list stays in memory and clears when you stop monitoring, disconnect or exit the app process.
+
+- **Private viewing** is off by default so Continue Watching keeps working. Turn it on to skip saving and syncing new watch progress. Existing history and deliberate library changes are preserved. Streaming services still receive your requests and can see your IP address.
+- **HTTPS is the default.** Account, add-on, artwork and subtitle requests require HTTPS. Provider headers stay on the original HTTPS host and port, including during redirects and playlist playback. Some older sources may stop working. **Allow HTTP video** is a separate opt-in for unencrypted video links and does not relax these other protections.
+- **Add-on subtitles** load when you request them. You can enable preloading outside private viewing. Embedded tracks still work as before.
+- **Updates** use public GitHub releases without asking for a GitHub token. The player keeps the existing Media3 transfer and buffering code.
 
 ## New in 0.8.0
 
@@ -14,7 +23,7 @@ Luma TV **0.8.0** is a native Android TV client with Stremio QR pairing and D-pa
 
 ## Installing and updating
 
-This release updates the published 0.7.3 preview in place. Android identifies that installation as `tv.luma.debug`. The suffix is retained for compatibility. The stable build has debugging disabled. The older `tv.luma` app and the separate `tv.luma.navigation` preview keep their own data. If you are switching from either package, pair the new app separately.
+This release updates 0.8.0 and the published 0.7.3 preview in place. Android identifies that installation as `tv.luma.debug`. The suffix is retained for compatibility. The stable build has debugging disabled. The older `tv.luma` app and the separate `tv.luma.navigation` preview keep their own data. If you are switching from either package, pair the new app separately.
 
 Choose **Settings → Check for app updates** to check the latest published stable
 GitHub Release. A newer release offers a download with progress and cancellation,

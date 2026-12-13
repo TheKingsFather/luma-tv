@@ -12,7 +12,6 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
-import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.ArrayList;
@@ -38,11 +37,30 @@ final class ArtworkLoader {
     };
     private static final Map<String,List<Consumer<Bitmap>>> pending=new HashMap<>();
     private static final Object diskLock=new Object();
+    private static volatile int generation;
+
+    // Called on the main thread. Existing on-screen artwork remains until the view is replaced.
+    static void clear(Context context,Consumer<Boolean> done){
+        int current=++generation;
+        MEMORY.evictAll();
+        File directory=new File(context.getCacheDir(),"artwork");
+        BACKDROPS.execute(()->{
+            boolean success=true;
+            synchronized(diskLock){
+                File[] files=directory.listFiles();
+                if(files!=null)for(File file:files)if(file.isFile()&&!file.delete())success=false;
+                if(files==null&&directory.exists())success=false;
+            }
+            boolean cleared=success;
+            MAIN.post(()->{if(generation==current)MEMORY.evictAll();done.accept(cleared);});
+        });
+    }
 
     private ArtworkLoader(){}
 
     // Views submit requests and receive results on the main thread.
     static void load(Context context,String url,int width,boolean poster,Consumer<Bitmap> ready){
+        int current=generation;
         String key=width+"@"+url;
         Bitmap cached=MEMORY.get(key);
         if(cached!=null){ready.accept(cached);return;}
@@ -54,16 +72,16 @@ final class ArtworkLoader {
         pending.put(key,listeners);
         File directory=new File(context.getCacheDir(),"artwork");
         (poster?POSTERS:BACKDROPS).execute(()->{
-            Bitmap result=read(directory,key,url,width);
+            Bitmap result=read(directory,key,url,width,current);
             MAIN.post(()->{
                 pending.remove(key);
-                if(result!=null)MEMORY.put(key,result);
+                if(result!=null&&current==generation)MEMORY.put(key,result);
                 for(Consumer<Bitmap> listener:listeners)listener.accept(result);
             });
         });
     }
 
-    private static Bitmap read(File directory,String key,String address,int width){
+    private static Bitmap read(File directory,String key,String address,int width,int current){
         File file;
         try{
             String hash=android.util.Base64.encodeToString(
@@ -81,11 +99,7 @@ final class ArtworkLoader {
         }
         HttpURLConnection connection=null;
         try{
-            URL url=new URL(address);
-            if(!"https".equals(url.getProtocol())&&!"http".equals(url.getProtocol()))return null;
-            connection=(HttpURLConnection)url.openConnection();
-            connection.setConnectTimeout(5000);connection.setReadTimeout(7000);
-            connection.setRequestProperty("User-Agent","LumaTV/0.3");
+            connection=NetworkPrivacy.open(address,false,true);
             byte[] bytes;
             try(InputStream input=connection.getInputStream();ByteArrayOutputStream output=new ByteArrayOutputStream()){
                 byte[] buffer=new byte[8192];
@@ -103,7 +117,7 @@ final class ArtworkLoader {
             Bitmap bitmap=BitmapFactory.decodeByteArray(bytes,0,bytes.length,options);
             String cacheControl=connection.getHeaderField("Cache-Control");
             if(bitmap!=null&&(cacheControl==null||!cacheControl.toLowerCase(java.util.Locale.ROOT).contains("no-store")))
-                save(directory,file,bytes);
+                save(directory,file,bytes,current);
             return bitmap;
         }catch(IOException e){return null;}
         finally{if(connection!=null)connection.disconnect();}
@@ -116,14 +130,14 @@ final class ArtworkLoader {
         options.inJustDecodeBounds=false;
     }
 
-    private static void save(File directory,File file,byte[] bytes){
+    private static void save(File directory,File file,byte[] bytes,int current){
         if(!directory.isDirectory()&&!directory.mkdirs()&&!directory.isDirectory())return;
         File temporary=null;
         try{
             temporary=File.createTempFile("art-",".tmp",directory);
             try(FileOutputStream output=new FileOutputStream(temporary)){output.write(bytes);}
             synchronized(diskLock){
-                if(!temporary.renameTo(file))return;
+                if(current!=generation||!temporary.renameTo(file))return;
                 File[] entries=directory.listFiles((parent,name)->name.endsWith(".img"));
                 if(entries==null)return;
                 long total=0;

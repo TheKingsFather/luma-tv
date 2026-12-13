@@ -48,11 +48,13 @@ public final class PlayerPanel {
     private SeekBar seek;private int sourceIndex,serial=0,episodeCount=0;private boolean started,controlsVisible=true,dialogOpen,stopAtEnd=false,changingSource;
     private int sleepChoice;
     private long watchedSinceSync,lastSample,lastPosition,sleepAt;
+    private boolean privateSession,subtitleLoading;
+    private View pendingSubtitlePage;
     private String externalSub="";private final List<JSONObject> addonSubtitles=new ArrayList<>();
     private final Runnable hide=()->showControls(false);
     private final Runnable watchdog=()->{if(player!=null&&player.getPlaybackState()==Player.STATE_BUFFERING)failover();};
     private final Runnable ticker=new Runnable(){@Override public void run(){if(player==null)return;long now=SystemClock.elapsedRealtime();long pos=player.getCurrentPosition(),duration=player.getDuration();
-        if(player.isPlaying()&&lastSample>0){long delta=pos-lastPosition;if(delta>0&&delta<3000)watchedSinceSync+=delta;}
+        if(!privateSession&&player.isPlaying()&&lastSample>0){long delta=pos-lastPosition;if(delta>0&&delta<3000)watchedSinceSync+=delta;}
         lastPosition=pos;lastSample=now;
         if(duration>0){
             timeLabel.setText(clock(pos));
@@ -66,7 +68,8 @@ public final class PlayerPanel {
     }};
     public PlayerPanel(MainActivity activity,Title title,String id,List<Stream> streams,int index){
         this.activity=activity;app=(LumaApp)activity.getApplication();request=new PlayerActivity.Request(title,id,streams,index);app.playback=request;g=activity.glass();sourceIndex=index;
-        build();prepare(app.resume(title.id,id));loadSubtitles();handler.post(ticker);
+        privateSession=app.privateViewing();
+        build();prepare(app.resume(title.id,id));prefetchSubtitles();handler.post(ticker);
     }
     public void setMini(boolean value){
         if(value&&menu!=null)menu.dismiss();
@@ -205,8 +208,13 @@ public final class PlayerPanel {
         endTimeLabel.setText(liveType(request.title.type)?"LIVE":"--:--");
         seek.setProgress(0);seek.setSecondaryProgress(0);
         Stream stream=request.streams.get(sourceIndex);sourceLabel.setText(stream.provider+"  ·  "+stream.name.replace('\n',' '));status.setText("Opening your source…");status.setVisibility(View.VISIBLE);
-        DefaultHttpDataSource.Factory http=new DefaultHttpDataSource.Factory().setUserAgent("LumaTV/0.3").setConnectTimeoutMs(12000).setReadTimeoutMs(15000).setAllowCrossProtocolRedirects(true).setDefaultRequestProperties(stream.headers);
-        DefaultDataSource.Factory data=new DefaultDataSource.Factory(activity,http);
+        DataSource.Factory data;
+        if(NetworkPrivacy.allowLocalFixtures&&stream.url.startsWith("file:")){
+            data=new FileDataSource.Factory();
+        }else{
+            PlaybackHttp policy=new PlaybackHttp(stream.url,stream.headers,app.api.legacyVideo);
+            data=()->new LumaHttpDataSource(policy::open);
+        }
         player=new ExoPlayer.Builder(activity).setMediaSourceFactory(new DefaultMediaSourceFactory(data)).build();player.setAudioAttributes(new AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(),true);player.setHandleAudioBecomingNoisy(true);video.setPlayer(player);applyPlaybackSpeed();
         TrackSelectionParameters prefs=player.getTrackSelectionParameters().buildUpon().setPreferredAudioLanguage(app.settings.getString("audioLanguage","en")).setPreferredTextLanguage(app.settings.getString("subtitleLanguage","en")).setTrackTypeDisabled(C.TRACK_TYPE_TEXT,!app.settings.getBoolean("subtitles",true)).build();player.setTrackSelectionParameters(prefs);
         player.addListener(new Player.Listener(){
@@ -230,7 +238,8 @@ public final class PlayerPanel {
             MediaItem.SubtitleConfiguration sub=new MediaItem.SubtitleConfiguration.Builder(android.net.Uri.parse(externalSub)).setMimeType(mime).setLanguage("en").setSelectionFlags(C.SELECTION_FLAG_DEFAULT).build();item.setSubtitleConfigurations(Collections.singletonList(sub));}
         if(!externalSub.isEmpty()){
             // Add-on playback headers belong to the video provider, never a subtitle host.
-            DataSource.Factory subtitles=new DefaultDataSource.Factory(activity,new DefaultHttpDataSource.Factory().setUserAgent("LumaTV/0.3"));
+            PlaybackHttp subtitlePolicy=new PlaybackHttp(externalSub,Collections.emptyMap(),false);
+            DataSource.Factory subtitles=()->new LumaHttpDataSource(subtitlePolicy::open);
             MediaSource subtitle=new SingleSampleMediaSource.Factory(subtitles).createMediaSource(item.build().localConfiguration.subtitleConfigurations.get(0),C.TIME_UNSET);
             media=new MergingMediaSource(media,subtitle);
         }
@@ -334,12 +343,42 @@ public final class PlayerPanel {
             if(override!=null)builder.setOverrideForType(override);player.setTrackSelectionParameters(builder.build());
         });
     }
-    private void loadSubtitles(){final String id=request.videoId;app.io.execute(()->{try{List<JSONObject> list=app.api.subtitles(app.addons,request.title.type,id);handler.post(()->{if(isFinishing()||!request.videoId.equals(id))return;addonSubtitles.clear();addonSubtitles.addAll(list);});}catch(Exception ignored){}});}
+    private void prefetchSubtitles(){
+        if(!privateSession&&app.settings.getBoolean(NetworkPrivacy.PREFETCH,false))loadSubtitles();
+    }
+    private void loadSubtitles(){
+        if(subtitleLoading)return;
+        subtitleLoading=true;
+        PlayerActivity.Request snapshot=request;
+        app.io.execute(()->{
+            List<JSONObject> result=new ArrayList<>();
+            try{result.addAll(app.api.subtitles(app.addons,snapshot.title.type,snapshot.videoId));}
+            catch(Exception ignored){}
+            handler.post(()->{
+                if(isFinishing()||request!=snapshot)return;
+                subtitleLoading=false;
+                addonSubtitles.clear();
+                addonSubtitles.addAll(result);
+                View page=pendingSubtitlePage;
+                pendingSubtitlePage=null;
+                if(page!=null&&menu!=null&&menu.isShowing()&&menu.currentPage()==page){
+                    menu.onBackPressed();
+                    showExternalSubtitles();
+                }
+            });
+        });
+    }
     private void chooseExternalSubtitle(){
+        if(!addonSubtitles.isEmpty()){showExternalSubtitles();return;}
+        menuMessage("Add-on subtitles","Checking your subtitle providers…");
+        pendingSubtitlePage=menu.currentPage();
+        loadSubtitles();
+    }
+    private void showExternalSubtitles(){
         if(addonSubtitles.isEmpty()){menuMessage("Add-on subtitles","No add-on subtitles found yet. Try embedded subtitles or check your Stremio subtitle add-ons.");return;}
         List<GlassDialog.Choice> choices=new ArrayList<>();List<JSONObject> subtitles=new ArrayList<>(addonSubtitles);
         choices.add(new GlassDialog.Choice("Use embedded subtitles","Switch back to the tracks included in this source."));int selected=externalSub.isEmpty()?0:-1;
-        for(JSONObject sub:subtitles){String language=text(sub,"lang");choices.add(new GlassDialog.Choice(new Locale(language).getDisplayLanguage(),text(sub,"id")));if(externalSub.equals(text(sub,"url")))selected=choices.size()-1;}
+        for(JSONObject sub:subtitles){String language=text(sub,"lang");choices.add(new GlassDialog.Choice(new Locale(language).getDisplayLanguage(),NetworkPrivacy.display(text(sub,"id"))));if(externalSub.equals(text(sub,"url")))selected=choices.size()-1;}
         showMenu("Add-on subtitles","Subtitles from your connected Stremio add-ons.",choices,selected,index->{
             if(player==null)return;
             String url=index==0?"":text(subtitles.get(index-1),"url");
@@ -356,9 +395,10 @@ public final class PlayerPanel {
     private Video nextVideo(){List<Video> videos=request.title.videos();for(int i=0;i<videos.size()-1;i++)if(videos.get(i).id.equals(request.videoId)){for(int j=i+1;j<videos.size();j++)if(!videos.get(j).isFuture())return videos.get(j);break;}return null;}
     private void nextEpisode(boolean automatic){Video next=nextVideo();if(next==null){g.notice("You’re all caught up");return;}
         if(automatic&&episodeCount>=2){show(new GlassDialog(g,"Still watching?","Your next episode is ready when you are.").action("Back to title",false,this::finish,false).action("Keep watching",true,()->{episodeCount=0;nextEpisode(false);},true));return;}
-        status.setText("Finding the next episode…");status.setVisibility(View.VISIBLE);final int token=++serial;Title title=request.title;app.io.execute(()->{try{StreamResult result=app.api.streams(app.addons,title,next.id,next.json.optJSONArray("streams"));handler.post(()->{if(isFinishing()||token!=serial)return;if(result.streams.isEmpty()){status.setText("No source for the next episode. Try it from the title page.");showControls(true);return;}sync(false);request=new PlayerActivity.Request(title,next.id,result.streams,0);app.playback=request;sourceIndex=0;episodeCount++;watchedSinceSync=0;externalSub="";addonSubtitles.clear();titleLabel.setText(title.name+" · S"+next.season+" E"+next.episode);prepare(app.resume(title.id,next.id));loadSubtitles();});}catch(Exception e){handler.post(()->{if(token==serial&&!isFinishing()){status.setText(StremioClient.readable(e));showControls(true);}});}});
+        status.setText("Finding the next episode…");status.setVisibility(View.VISIBLE);final int token=++serial;Title title=request.title;app.io.execute(()->{try{StreamResult result=app.api.streams(app.addons,title,next.id,next.json.optJSONArray("streams"));handler.post(()->{if(isFinishing()||token!=serial)return;if(result.streams.isEmpty()){status.setText("No source for the next episode. Try it from the title page.");showControls(true);return;}sync(false);request=new PlayerActivity.Request(title,next.id,result.streams,0);app.playback=request;sourceIndex=0;episodeCount++;watchedSinceSync=0;externalSub="";addonSubtitles.clear();subtitleLoading=false;pendingSubtitlePage=null;privateSession=app.privateViewing();titleLabel.setText(title.name+" · S"+next.season+" E"+next.episode);prepare(app.resume(title.id,next.id));prefetchSubtitles();});}catch(Exception e){handler.post(()->{if(token==serial&&!isFinishing()){status.setText(StremioClient.readable(e));showControls(true);}});}});
     }
-    private void sync(boolean ended){if(player==null||request==null)return;app.progress(request.title,request.videoId,player.getCurrentPosition(),player.getDuration(),watchedSinceSync,ended);watchedSinceSync=0;}
+    void makePrivate(){privateSession=true;watchedSinceSync=0;}
+    private void sync(boolean ended){if(player==null||request==null||privateSession)return;app.progress(request.title,request.videoId,player.getCurrentPosition(),player.getDuration(),watchedSinceSync,ended);watchedSinceSync=0;}
     private void showControls(boolean show){if(mini){controlsVisible=false;return;}if(dialogOpen&&!show)return;controlsVisible=show;controls.setVisibility(show?View.VISIBLE:View.INVISIBLE);if(show){playButton.requestFocus();delayHide();}}
     private void delayHide(){handler.removeCallbacks(hide);if(isFinishing())return;if(!mini&&controlsVisible&&!dialogOpen&&player!=null&&player.isPlaying())handler.postDelayed(hide,6000);}
     public boolean dispatchKeyEvent(KeyEvent event){if(event.getAction()!=KeyEvent.ACTION_DOWN)return false;int code=event.getKeyCode();if(dialogOpen)return false;
@@ -398,6 +438,7 @@ public final class PlayerPanel {
             if(isFinishing())return;
             if(dialog==menu){
                 menu=null;
+                pendingSubtitlePage=null;
                 controls.setAlpha(1f);
                 if(!mini&&controlsVisible&&opener!=null)opener.requestFocus();
             }

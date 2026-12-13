@@ -16,14 +16,14 @@ public class ProviderIntegrationTest {
     private final Map<String,String> replies=new ConcurrentHashMap<>();
     private final ExecutorService sockets=Executors.newCachedThreadPool();
     @Before public void start()throws Exception{
-        server=new ServerSocket(0,20,InetAddress.getByName("127.0.0.1"));base="http://127.0.0.1:"+server.getLocalPort();client=new StremioClient();
+        NetworkPrivacy.allowLocalFixtures=true;server=new ServerSocket(0,20,InetAddress.getByName("127.0.0.1"));base="http://127.0.0.1:"+server.getLocalPort();client=new StremioClient();
         sockets.execute(()->{while(!server.isClosed())try{Socket socket=server.accept();sockets.execute(()->{try(Socket s=socket){
             BufferedReader reader=new BufferedReader(new InputStreamReader(s.getInputStream(),StandardCharsets.UTF_8));String first=reader.readLine();String path=URLDecoder.decode(first.split(" ")[1],"UTF-8");
             String line;while((line=reader.readLine())!=null&&!line.isEmpty()){}
             String response=replies.getOrDefault(path,"HTTP/1.1 404 Not Found\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}");s.getOutputStream().write(response.getBytes(StandardCharsets.UTF_8));
         }catch(Exception ignored){}});}catch(IOException ignored){}});
     }
-    @After public void close()throws Exception{client.close();server.close();sockets.shutdownNow();}
+    @After public void close()throws Exception{NetworkPrivacy.allowLocalFixtures=false;client.close();server.close();sockets.shutdownNow();}
     private void reply(String path,int status,String json){replies.put(path,"HTTP/1.1 "+status+" Response\r\nContent-Type: application/json\r\nContent-Length: "+json.getBytes(StandardCharsets.UTF_8).length+"\r\nConnection: close\r\n\r\n"+json);}
     private Addon addon(String prefix,String resources,String catalogs)throws Exception{return new Addon(new JSONObject().put("transportUrl",base+prefix+"/manifest.json").put("manifest",new JSONObject().put("name",prefix).put("types",new JSONArray("[\"movie\",\"series\"]")).put("resources",new JSONArray(resources)).put("catalogs",new JSONArray(catalogs))));}
     @Test public void mixedProvidersPreservePlayableHeadersAndReportFailures()throws Exception{

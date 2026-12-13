@@ -11,6 +11,7 @@ import static tv.luma.Models.*;
 public final class StremioClient {
     interface Transport { JSONObject read(String url,JSONObject body)throws Exception; }
     Transport transport=StremioClient::request;
+    volatile boolean legacyVideo;
     public StremioClient(){}
     StremioClient(Transport transport){this.transport=transport;}
     public static final String API="https://api.strem.io/api/";
@@ -37,10 +38,7 @@ public final class StremioClient {
         return "We couldn’t reach this service. Please try again.";
     }
     public static JSONObject request(String url,JSONObject body) throws Exception {
-        URL target=new URL(url);
-        if(!target.getProtocol().equals("https")&&!target.getProtocol().equals("http"))throw new IOException("Unsupported address");
-        HttpURLConnection c=(HttpURLConnection)target.openConnection();
-        c.setConnectTimeout(10000);c.setReadTimeout(15000);c.setRequestProperty("User-Agent","LumaTV/0.3 (Android TV)");c.setRequestProperty("Accept","application/json");
+        HttpURLConnection c=NetworkPrivacy.open(url,body!=null,false);
         try {
             if(body!=null){c.setRequestMethod("POST");c.setDoOutput(true);c.setRequestProperty("Content-Type","application/json");try(OutputStream out=c.getOutputStream()){out.write(body.toString().getBytes(StandardCharsets.UTF_8));}}
             int status=c.getResponseCode();
@@ -114,14 +112,20 @@ public final class StremioClient {
         else for(Addon a:addons)if(a.supports("stream",title.type,videoId)){calls.add(()->objects(transport.read(resourceUrl(a,"stream",title.type,videoId,""),null).optJSONArray("streams")));names.add(a.name);}
         StreamResult out=new StreamResult();List<Future<List<JSONObject>>> results=providers.invokeAll(calls,24,TimeUnit.SECONDS);Set<String> seen=new HashSet<>();
         for(int i=0;i<results.size();i++)try{for(JSONObject j:results.get(i).get()){
-            Stream s=new Stream(j,names.get(i));if(s.playable()){if(seen.add(s.url+new JSONObject(s.headers)))out.streams.add(s);}
+            Stream s=new Stream(j,names.get(i));if(s.playable()){
+                if(!NetworkPrivacy.validMediaAddress(s.url,legacyVideo)){out.blocked++;continue;}
+                if(seen.add(s.url+new JSONObject(s.headers)))out.streams.add(s);}
             else if(!text(j,"infoHash").isEmpty())out.torrents++;else out.external++;
         }}catch(Exception e){out.failedProviders++;}
         return out;
     }
     public List<JSONObject> subtitles(List<Addon> addons,String type,String id) throws Exception {
         List<Callable<List<JSONObject>>> calls=new ArrayList<>();for(Addon a:addons)if(a.supports("subtitles",type,id))calls.add(()->objects(transport.read(resourceUrl(a,"subtitles",type,id,""),null).optJSONArray("subtitles")));
-        List<JSONObject> out=new ArrayList<>();for(Future<List<JSONObject>> f:providers.invokeAll(calls,12,TimeUnit.SECONDS))try{out.addAll(f.get());}catch(Exception ignored){}return out;
+        List<JSONObject> out=new ArrayList<>();
+        for(Future<List<JSONObject>> f:providers.invokeAll(calls,12,TimeUnit.SECONDS))try{
+            for(JSONObject track:f.get())if(NetworkPrivacy.https(text(track,"url")))out.add(track);
+        }catch(Exception ignored){}
+        return out;
     }
     static List<Title> titles(JSONArray a){List<Title> out=new ArrayList<>();for(JSONObject j:objects(a)){Title t=new Title(j);if(!t.id.isEmpty())out.add(t);}return out;}
     static List<Title> titles(JSONArray a,String type)throws JSONException{JSONArray normalized=new JSONArray();for(JSONObject item:objects(a)){JSONObject copy=new JSONObject(item.toString());if(text(copy,"type").isEmpty())copy.put("type",type);normalized.put(copy);}return titles(normalized);}

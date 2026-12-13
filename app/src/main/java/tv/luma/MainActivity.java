@@ -86,7 +86,7 @@ public final class MainActivity extends Activity {
     private LinearLayout rows;
     private Catalog selectedCatalog;
     private int catalogOffset=0;
-    private String homeTab="Home",lastQuery="";
+    private String homeTab="Home";
     private Dialog sourcesDialog,exitDialog;
     private final List<Dialog> browseDialogs=new ArrayList<>();
 
@@ -105,6 +105,7 @@ public final class MainActivity extends Activity {
         returnToPlayer.setVisibility(View.GONE);
         setContentView(shell);
         movieRatings=new MoviePosterRatings(browser,app.api);
+        movieRatings.enabled=app.settings.getBoolean(NetworkPrivacy.LOOKUP,true);
         Glass.fullscreen(this);
         PlayerActivity.Request pending=getIntent().getBooleanExtra("playPending",false)?app.playback:null;
         if(app.connected()||app.guest||pending!=null)showHome("Home");
@@ -739,12 +740,12 @@ public final class MainActivity extends Activity {
 
     private void showSearch(){
         if(restoreListing(browsePages.get("search")))return;newScreen();page="Search";brand();TextView back=g.button("←  Back",false,()->showHome(homeTab));g.at(root,back,130,46,1098,30);g.at(root,g.text("Find your next obsession.",36,Glass.WHITE,true),1000,55,54,110);
-        EditText input=new EditText(this);input.setSingleLine();input.setTextColor(Glass.WHITE);input.setHintTextColor(Glass.MUTED);input.setHint("Search films and series");input.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX,g.u(20));input.setBackground(g.panel(26,false));g.pad(input,24,12);input.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH);g.at(root,input,950,58,56,185);
+        EditText input=new EditText(this);input.setSingleLine();input.setTextColor(Glass.WHITE);input.setHintTextColor(Glass.MUTED);input.setHint("Search films and series");input.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX,g.u(20));input.setBackground(g.panel(26,false));g.pad(input,24,12);input.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH|android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);g.at(root,input,950,58,56,185);
         TextView search=g.button("Search",true,()->performSearch(input.getText().toString()));g.at(root,search,145,56,1032,185);
         input.setOnEditorActionListener((v,action,event)->{if(action==android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH||event!=null&&event.getKeyCode()==KeyEvent.KEYCODE_ENTER){((InputMethodManager)getSystemService(INPUT_METHOD_SERVICE)).hideSoftInputFromWindow(input.getWindowToken(),0);performSearch(input.getText().toString());search.requestFocus();return true;}return false;});
         ScrollView scroller=new ScrollView(this);rows=g.column();g.pad(rows,50,16);scroller.addView(rows);g.at(root,scroller,1280,402,0,265);rows.addView(g.text("Search across your Stremio catalog add-ons.",16,Glass.MUTED,false));rememberListing("search");footer("Type with the on-screen keyboard or your phone’s TV remote.");search.requestFocus();
     }
-    private void performSearch(String query){query=query.trim();if(query.isEmpty())return;final String q=query;lastQuery=q;final int serial=++searchSerial;final BrowsePage p=listing;p.rows.removeAllViews();p.rows.addView(g.text("Searching for “"+q+"”…",18,Glass.MUTED,false));browseTask(p,()->app.api.search(app.addons,q),items->{if(serial!=searchSerial)return;p.rows.removeAllViews();if(items.isEmpty())empty(p.rows,"No matches this time","Try another title or add a search catalog in Stremio.","Back to Home",()->showHome("Home"));else addGrid(p.rows,items);},e->{if(serial!=searchSerial)return;p.rows.removeAllViews();empty(p.rows,"Search couldn’t finish",StremioClient.readable(e),"Try again",()->performSearch(q));});}
+    private void performSearch(String query){query=query.trim();if(query.isEmpty())return;final String q=query;final int serial=++searchSerial;final BrowsePage p=listing;p.rows.removeAllViews();p.rows.addView(g.text("Searching for “"+q+"”…",18,Glass.MUTED,false));browseTask(p,()->app.api.search(app.searchAddons(),q),items->{if(serial!=searchSerial)return;p.rows.removeAllViews();if(items.isEmpty())empty(p.rows,"No matches this time","Try another title or add a search catalog in Stremio.","Back to Home",()->showHome("Home"));else addGrid(p.rows,items);},e->{if(serial!=searchSerial)return;p.rows.removeAllViews();empty(p.rows,"Search couldn’t finish",StremioClient.readable(e),"Try again",()->performSearch(q));});}
 
     private void showDetails(Title title,PosterCard card){
         Bitmap artwork=card.displayedArtwork();
@@ -984,7 +985,7 @@ public final class MainActivity extends Activity {
         final int token=++sourceRequest;
         sourcesDialog=dialog("Finding your sources","Checking your connected add-ons…");sourcesDialog.show();
         task(()->app.api.streams(app.addons,title,videoId,included),result->{if(token!=sourceRequest||sourcesDialog==null||!sourcesDialog.isShowing())return;sourcesDialog.dismiss();sourcesDialog=null;
-            if(result.streams.isEmpty()){String explanation=result.torrents>0?"Your add-ons returned torrent sources. Luma plays direct video links; configure an add-on that provides playable HTTP streams in Stremio.":result.failedProviders>0?"Some add-ons didn’t respond. Check your add-on setup in Stremio and try again.":"No playable source was found. Add a streaming provider in Stremio, then refresh your add-ons in Luma Settings.";Dialog d=dialog("No playable sources",explanation);d.show();return;}
+            if(result.streams.isEmpty()){String explanation=result.blocked>0?"Some links were blocked. Choose a valid HTTPS source. For older HTTP links, review Allow HTTP video in Settings → Privacy.":result.torrents>0?"Your add-ons returned torrent sources. Luma plays direct video links; configure an add-on that provides playable HTTP streams in Stremio.":result.failedProviders>0?"Some add-ons didn’t respond. Check your add-on setup in Stremio and try again.":"No playable source was found. Add a streaming provider in Stremio, then refresh your add-ons in Luma Settings.";Dialog d=dialog("No playable sources",explanation);d.show();return;}
             if(!forceList&&!app.settings.getBoolean("chooseSources",false)){startPlayer(title,videoId,result.streams,0);return;}
             showSources(title,videoId,result.streams);
         },e->{if(token!=sourceRequest)return;if(sourcesDialog!=null){sourcesDialog.dismiss();sourcesDialog=null;}toast(StremioClient.readable(e));});
@@ -1018,12 +1019,104 @@ public final class MainActivity extends Activity {
         TextView update=g.button("Check for app updates",false,()->{if(updates==null)updates=new AppUpdateScreen(this,app.updater);updates.check();});
         g.at(root,update,510,47,56,578);
         TextView theme=g.button("Theme · "+g.theme().label,false,this::showThemes);
-        g.at(root,theme,595,47,590,578);
+        g.at(root,theme,350,47,590,578);
+        TextView privacy=g.button("Privacy",false,()->privacyMenu(0));
+        g.at(root,privacy,231,47,954,578);
         TextView note=g.text("Luma TV  "+UpdatePackage.currentVersion(this),13,Glass.MUTED,false);
         g.at(root,note,1000,26,58,637);
         footer("Add or configure providers in Stremio on your phone, then refresh them here.");
         if(focusTheme) theme.requestFocus(); else connect.requestFocus();
     }
+    private static String switchLabel(String label,boolean enabled){
+        return label+"    "+(enabled?"On":"Off");
+    }
+    private void privacyMenu(int focus){
+        boolean history=app.privateViewing();
+        boolean prefetch=app.settings.getBoolean(NetworkPrivacy.PREFETCH,false);
+        boolean http=app.api.legacyVideo;
+        List<GlassDialog.Choice> rows=Arrays.asList(
+                new GlassDialog.Choice(switchLabel("Private viewing",history),
+                        "Skip new watch progress and subtitle preloading. Providers can still see requests and your IP."),
+                new GlassDialog.Choice("Search providers","Choose which add-ons receive your search terms."),
+                new GlassDialog.Choice(switchLabel("Preload add-on subtitles",prefetch),
+                        "When off, providers only receive the title ID when you open Add-on subtitles."),
+                new GlassDialog.Choice(switchLabel("Look up missing IMDb ratings",movieRatings.enabled),
+                        "Ask Cinemeta for missing scores. Ratings included with posters stay visible."),
+                new GlassDialog.Choice(switchLabel("Allow HTTP video",http),
+                        "For older video sources only. HTTP sends unencrypted data. Applies to new streams."),
+                new GlassDialog.Choice("Clear artwork cache","Delete cached posters and backdrops. Visible images stay until you leave."),
+                new GlassDialog.Choice(switchLabel("Network activity",NetworkPrivacy.observing()),
+                        "View the first 32 distinct hosts requested while this optional monitor runs."));
+        modal(GlassDialog.choices(g,"Privacy","Settings apply to this TV.",rows,-1,index->{
+            switch(index){
+                case 0:
+                    app.settings.edit().putBoolean(NetworkPrivacy.PRIVATE,!history).apply();
+                    if(!history){
+                        if(playerPanel!=null)playerPanel.makePrivate();
+                        NetworkPrivacy.observe(false);
+                    }
+                    break;
+                case 1:searchPermissions(0);return;
+                case 2:app.settings.edit().putBoolean(NetworkPrivacy.PREFETCH,!prefetch).apply();break;
+                case 3:
+                    movieRatings.enabled=!movieRatings.enabled;
+                    app.settings.edit().putBoolean(NetworkPrivacy.LOOKUP,movieRatings.enabled).apply();
+                    break;
+                case 4:
+                    if(!http){
+                        modal(GlassDialog.confirm(g,"Allow HTTP video?",
+                                "People monitoring the connection could see or change unencrypted streams, including private links. Only enable this for a trusted source.",
+                                "Keep HTTPS only","Allow HTTP",()->{allowHttpVideo(true);privacyMenu(4);})).show();
+                        return;
+                    }
+                    allowHttpVideo(false);
+                    break;
+                case 5:
+                    ArtworkLoader.clear(getApplicationContext(),ok->toast(ok?"Artwork cache cleared":"Some cached artwork could not be removed"));
+                    break;
+                case 6:networkActivity();return;
+            }
+            privacyMenu(index);
+        }).focusRow(focus)).show();
+    }
+    private void allowHttpVideo(boolean allow){
+        app.api.legacyVideo=allow;
+        app.settings.edit().putBoolean(NetworkPrivacy.LEGACY,allow).apply();
+    }
+    private void searchPermissions(int focus){
+        Map<String,Addon> providers=new LinkedHashMap<>();
+        for(Catalog c:app.api.catalogs(app.addons))if(c.supportsExtra("search"))
+            providers.put(c.addon.searchKey(),c.addon);
+        if(providers.isEmpty()){toast("No add-ons support search");privacyMenu(1);return;}
+        List<String> keys=new ArrayList<>(providers.keySet());
+        List<GlassDialog.Choice> choices=new ArrayList<>();
+        for(String key:keys){
+            Addon a=providers.get(key);
+            String host;
+            try{host=new java.net.URL(a.base).getHost();}catch(Exception ignored){host="Unknown host";}
+            choices.add(new GlassDialog.Choice(switchLabel(a.name,app.settings.getBoolean(key,true)),host));
+        }
+        modal(GlassDialog.choices(g,"Search providers","Select an add-on to turn search sharing on or off. This does not affect catalog browsing.",choices,-1,i->{
+            String key=keys.get(i);
+            app.settings.edit().putBoolean(key,!app.settings.getBoolean(key,true)).apply();
+            searchPermissions(i);
+        }).focusRow(focus)).show();
+    }
+    private void networkActivity(){
+        boolean active=NetworkPrivacy.observing();
+        List<GlassDialog.Choice> rows=new ArrayList<>();
+        rows.add(new GlassDialog.Choice(active?"Stop and clear":"Start monitoring",
+                "Stores hostnames in memory until you stop, disconnect or the app process exits."));
+        if(active){
+            rows.add(new GlassDialog.Choice("Refresh list"));
+            for(String host:NetworkPrivacy.hosts())rows.add(new GlassDialog.Choice(host));
+        }
+        modal(GlassDialog.choices(g,"Network activity","No paths, search terms or account tokens. This list covers app requests made after you start.",rows,-1,index->{
+            if(index==0)NetworkPrivacy.observe(!active);
+            networkActivity();
+        })).show();
+    }
+
     private void showThemes(){
         Glass.Theme[] themes=Glass.Theme.values();
         List<GlassDialog.Choice> choices=new ArrayList<>();
@@ -1040,7 +1133,7 @@ public final class MainActivity extends Activity {
         modal(GlassDialog.choices(g,"Preferred audio language","Used when a source has multiple audio tracks.",new String[]{"English","French","Spanish","German","Portuguese","Hindi","Italian"},Arrays.asList(codes).indexOf(app.settings.getString("audioLanguage","en")),index->{app.settings.edit().putString("audioLanguage",codes[index]).apply();showSettings();})).show();
     }
     private void toggle(LinearLayout parent,String name,String key,boolean fallback){boolean enabled=app.settings.getBoolean(key,fallback);TextView button=g.button(name+"    "+(enabled?"On":"Off"),false,()->{app.settings.edit().putBoolean(key,!enabled).apply();showSettings();});button.setGravity(Gravity.CENTER_VERTICAL);button.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX,g.u(14));parent.addView(button,new LinearLayout.LayoutParams(-1,g.u(47)));g.spacer(parent,11);}
-    private void showAddons(){newScreen();page="Addons";brand();TextView back=g.button("←  Settings",false,this::showSettings);g.at(root,back,165,46,1063,30);g.at(root,g.text("Your connected add-ons",36,Glass.WHITE,true),1100,56,54,115);g.at(root,g.text("Manage them in Stremio. Refresh here to bring your changes across.",15,Glass.MUTED,false),1100,30,56,176);ScrollView scroller=new ScrollView(this);LinearLayout list=g.column();g.pad(list,56,12);scroller.addView(list);g.at(root,scroller,1280,433,0,225);for(Addon a:app.addons){LinearLayout box=g.column();g.pad(box,22,18);g.material(box,20);box.addView(g.text(a.name,21,Glass.WHITE,true));g.spacer(box,8);box.addView(g.text(text(a.manifest,"description"),14,Glass.MUTED,false));list.addView(box);g.spacer(list,14);}back.requestFocus();}
+    private void showAddons(){newScreen();page="Addons";brand();TextView back=g.button("←  Settings",false,this::showSettings);g.at(root,back,165,46,1063,30);g.at(root,g.text("Your connected add-ons",36,Glass.WHITE,true),1100,56,54,115);g.at(root,g.text("Manage them in Stremio. Refresh here to bring your changes across.",15,Glass.MUTED,false),1100,30,56,176);ScrollView scroller=new ScrollView(this);LinearLayout list=g.column();g.pad(list,56,12);scroller.addView(list);g.at(root,scroller,1280,433,0,225);for(Addon a:app.addons){LinearLayout box=g.column();g.pad(box,22,18);g.material(box,20);box.addView(g.text(a.name,21,Glass.WHITE,true));g.spacer(box,8);box.addView(g.text(NetworkPrivacy.display(text(a.manifest,"description")),14,Glass.MUTED,false));list.addView(box);g.spacer(list,14);}back.requestFocus();}
     private void showExitConfirmation(){
         if(exitDialog!=null&&exitDialog.isShowing())return;
         exitDialog=ExitDialog.show(g,this::finish);
