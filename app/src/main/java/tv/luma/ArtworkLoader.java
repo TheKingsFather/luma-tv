@@ -57,8 +57,7 @@ final class ArtworkLoader {
             Bitmap result=read(directory,key,url,width);
             MAIN.post(()->{
                 pending.remove(key);
-                if(result==null)return;
-                MEMORY.put(key,result);
+                if(result!=null)MEMORY.put(key,result);
                 for(Consumer<Bitmap> listener:listeners)listener.accept(result);
             });
         });

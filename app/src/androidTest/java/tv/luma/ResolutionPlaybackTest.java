@@ -100,7 +100,7 @@ public class ResolutionPlaybackTest {
             while(!choice.isClickable())choice=(View)choice.getParent();choice.performClick();assertResolution("—","unavailable");
         });
         waitFor(()->engine().getPlaybackState()==Player.STATE_READY);
-        onMain(()->{engine().pause();assertResolution("—","unavailable");activity.miniPlayer();assertResolution("—","unavailable");});
+        onMain(()->{assertFalse(engine().getPlayWhenReady());assertResolution("—","unavailable");activity.miniPlayer();assertResolution("—","unavailable");});
     }
     @Test public void endingAndReleasingPlaybackClearTheResolution()throws Exception{
         play1080();

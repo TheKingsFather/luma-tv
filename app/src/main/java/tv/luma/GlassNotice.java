@@ -9,7 +9,7 @@ final class GlassNotice extends TextView {
     private final Runnable hide=()->animate().alpha(0f).setDuration(200).withEndAction(()->setVisibility(GONE)).start();
     private GlassNotice(Glass g){
         super(g.activity);setTag(TAG);setTextColor(Glass.WHITE);setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX,g.u(16));
-        setTypeface(android.graphics.Typeface.create("sans-serif-medium",android.graphics.Typeface.NORMAL));setGravity(Gravity.CENTER);setMaxLines(3);setEllipsize(android.text.TextUtils.TruncateAt.END);
+        setGravity(Gravity.CENTER);setMaxLines(3);setEllipsize(android.text.TextUtils.TruncateAt.END);
         setPadding(g.u(24),g.u(14),g.u(24),g.u(14));setMaxWidth(g.u(820));setElevation(g.u(40));setAccessibilityLiveRegion(ACCESSIBILITY_LIVE_REGION_POLITE);
     }
     static void show(Glass g,String message){

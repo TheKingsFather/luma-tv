@@ -1,10 +1,20 @@
 # Luma TV
 
-A native Android TV client with an iOS-inspired glass interface and Stremio QR pairing. Version **0.7.0**. Package: `tv.luma`. Android 8.0+ (API 26), landscape, D-pad remote.
+Luma TV **0.8.0** is a native Android TV client with Stremio QR pairing and D-pad navigation. It supports Android 8.0 and later.
 
-Source: [TheKingsFather/luma-tv](https://github.com/TheKingsFather/luma-tv).
+[Download Luma TV 0.8.0](https://github.com/TheKingsFather/luma-tv/releases/download/v0.8.0/Luma-TV-0.8.0.apk) · [Source](https://github.com/TheKingsFather/luma-tv)
 
-## New in 0.7.0
+## New in 0.8.0
+
+- Hold Left or Right to browse a row. The focus outline stays in place as the posters move. Press Left from the first poster for **View all**.
+- Move between rows with Up and Down. Open Details and press Back to return to your selection.
+- Movie posters show a yellow IMDb score when available. The title and backdrop change together after you settle on a poster.
+- The app opens with the prismatic Luma logo and uses Montserrat throughout the interface.
+- Audio, subtitles, sources, playback speed, picture size and sleep timer open in a side panel. Back returns to the previous menu or player control.
+
+## Installing and updating
+
+This release updates the published 0.7.3 preview in place. Android identifies that installation as `tv.luma.debug`. The suffix is retained for compatibility. The stable build has debugging disabled. The older `tv.luma` app and the separate `tv.luma.navigation` preview keep their own data. If you are switching from either package, pair the new app separately.
 
 Choose **Settings → Check for app updates** to check the latest published stable
 GitHub Release. A newer release offers a download with progress and cancellation,
@@ -12,10 +22,7 @@ then opens Android's package installer after verification. Android may first ask
 you to allow updates from Luma TV, and always requires installation confirmation.
 The update keeps your existing Stremio connection and preferences.
 
-For this private repository, enter a GitHub token with **Contents: Read** access
-to `TheKingsFather/luma-tv` when prompted. The token is kept in memory and sent
-only to this repository's GitHub API. It is not included in the APK or saved in
-preferences. Credentials are removed when requests redirect to GitHub's asset hosts.
+Public releases can be downloaded without a GitHub token.
 
 Downloads must match the release's size and SHA-256 digest. The APK must also
 have the same package name and signing certificate, a higher version code, the
@@ -27,6 +34,8 @@ To publish future updates, create a stable GitHub Release tagged `vX.Y.Z` and
 attach `Luma-TV-X.Y.Z.apk` signed with the retained key. GitHub supplies the asset
 digest used by the updater. APKs committed to a branch or attached only to a pull
 request are not release updates.
+
+## Earlier 0.7.0 validation
 
 Release/debug builds, Android lint and all 56 JVM tests passed. Eighteen distinct
 TV checks passed, including five updater cases using signed APK fixtures and a
@@ -163,11 +172,11 @@ The project uses Gradle 8.9, Android Gradle Plugin 8.5.2, JDK 17+ and Android SD
 
 The release variant currently uses the local development signing key for sideload testing. Preserve that key to update this installation. It is not configured for Play Store publishing.
 
-Install:
+To install the published APK using ADB, replace `TV_ADDRESS` with your TV address.
 
 ```bash
-adb connect 192.168.1.8:5555
-adb -s 192.168.1.8:5555 install -r artifacts/Luma-TV-0.7.0.apk
+adb connect TV_ADDRESS
+adb -s TV_ADDRESS install -r Luma-TV-0.8.0.apk
 ```
 
 ## Implementation map
@@ -213,7 +222,7 @@ These tests use generated views on a debug-only activity and leave account and
 library settings alone. The final release APK uses the same certificate as
 the installed 0.3.0 app and was installed with `adb install -r`.
 
-Debug builds use the separate `tv.luma.debug` package, keeping fixtures apart
+Debug builds use the separate `tv.luma.dev` package, keeping fixtures apart
 from the owner's release account and preferences. Install both debug APKs, then
 run the isolated UI suites on a connected device:
 
@@ -221,7 +230,7 @@ run the isolated UI suites on a connected device:
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 adb install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
 adb shell am instrument -w -r -e class tv.luma.GlassDialogUiTest,tv.luma.PosterExitUiTest \
-  tv.luma.debug.test/androidx.test.runner.AndroidJUnitRunner
+  tv.luma.dev.test/androidx.test.runner.AndroidJUnitRunner
 ```
 
 Fixture screenshots and validation logs are in `artifacts/`. Signing keys,

@@ -67,6 +67,191 @@ public class NavigationPlaybackTest {
         int count=requests.get();onMain(activity::onBackPressed);
         onMain(()->{assertSame(savedRoot.get(),root());assertSame(savedPoster.get(),root().findFocus());assertEquals(x.get(),first(root(),HorizontalScrollView.class).getScrollX());assertEquals(y.get(),first(root(),ScrollView.class).getScrollY());assertEquals(count,requests.get());});
     }
+    @Test public void dpadMovesBetweenTitlesAndKeepsViewAllReachable()throws Exception{
+        open();
+        live();
+        AtomicReference<HorizontalScrollView> firstRow=new AtomicReference<>();
+        onMain(()->{
+            firstRow.set(first(root(),HorizontalScrollView.class));
+            assertTrue(firstPoster(firstRow.get()).requestFocus());
+        });
+        i.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_DOWN);
+        waitFor(()->root().findFocus() instanceof PosterCard
+                &&"Late channel 0".contentEquals(root().findFocus().getContentDescription()));
+        i.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_UP);
+        waitFor(()->firstPoster(firstRow.get()).hasFocus());
+        i.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_LEFT);
+        waitFor(()->find(root(),"View all  →").hasFocus());
+        i.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_RIGHT);
+        waitFor(()->firstPoster(firstRow.get()).hasFocus());
+        i.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_RIGHT);
+        waitFor(()->firstRow.get().getScrollX()>0
+                &&"Fixture 1".contentEquals(root().findFocus().getContentDescription()));
+    }
+
+    @Test public void repeatedRightThenLeftSettlesOnTheCorrectCardAndHero()throws Exception{
+        open();
+        live();
+        PosterRow row=first(root(),PosterRow.class);
+        onMain(()->assertTrue(row.titles.get(0).requestFocus()));
+        for(int n=0;n<5;n++)i.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_RIGHT);
+        waitFor(()->row.getScrollX()>0);
+        for(int n=0;n<3;n++)i.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_LEFT);
+        PosterCard chosen=row.titles.get(2);
+        TextView heading=(TextView)field(activity,"heroTitle");
+        waitFor(()->chosen.hasFocus()&&chosen.getForeground().getAlpha()==255
+                &&row.getScrollX()==chosen.getLeft()-row.cards.getPaddingLeft()
+                &&"Fixture 2".contentEquals(heading.getText()));
+        onMain(()->{
+            row.focusTitle(row.titles.get(3));
+            row.titles.get(3).performClick();
+        });
+        onMain(activity::onBackPressed);
+        waitFor(()->row.titles.get(3).hasFocus()&&row.getScrollX()==row.titles.get(3).getLeft()-row.cards.getPaddingLeft());
+    }
+
+    @Test public void heroClearsPreviousArtworkWhenTheNextTitleHasNone()throws Exception{
+        open();
+        live();
+        TextView title=(TextView)field(activity,"heroTitle");
+        ImageView artwork=(ImageView)field(activity,"heroArt");
+        onMain(()->firstPoster(root()).requestFocus());
+        waitFor(()->"Fixture 0".contentEquals(title.getText()));
+        onMain(()->{
+            artwork.setImageBitmap(Bitmap.createBitmap(2,2,Bitmap.Config.ARGB_8888));
+            HorizontalScrollView row=first(root(),HorizontalScrollView.class);
+            LinearLayout cards=(LinearLayout)row.getChildAt(0);
+            cards.getChildAt(2).requestFocus();
+            cards.getChildAt(4).requestFocus();
+            assertEquals("Fixture 0",title.getText().toString());
+            assertNotNull(artwork.getDrawable());
+        });
+        waitFor(()->"Fixture 2".contentEquals(title.getText()));
+        onMain(()->assertNull(artwork.getDrawable()));
+    }
+
+    @Test public void detailsStartsWithCardArtworkAndUpdatesWithoutStealingFocus()throws Exception{
+        StremioClient.Transport fixture=app.api.transport;
+        app.addons.get(0).manifest.optJSONArray("resources").put("meta");
+        CountDownLatch requested=new CountDownLatch(1),release=new CountDownLatch(1);
+        app.api.transport=(url,body)->{
+            if(!url.contains("/meta/"))return fixture.read(url,body);
+            requested.countDown();
+            if(!release.await(10,TimeUnit.SECONDS))throw new IOException("Metadata fixture timed out");
+            return new JSONObject().put("meta",new JSONObject().put("description","Enriched description"));
+        };
+        try{
+            open();
+            AtomicReference<View> browse=new AtomicReference<>(),details=new AtomicReference<>(),source=new AtomicReference<>();
+            AtomicReference<PosterCard> selected=new AtomicReference<>();
+            Bitmap seed=Bitmap.createBitmap(8,8,Bitmap.Config.ARGB_8888);
+            onMain(()->{
+                browse.set(root());
+                selected.set((PosterCard)firstPoster(root()));
+                ImageView cardArt=(ImageView)field(selected.get(),"artwork");
+                cardArt.setImageBitmap(seed);
+                assertTrue(selected.get().requestFocus());
+                selected.get().performClick();
+                details.set(root());
+                assertSame(seed,((android.graphics.drawable.BitmapDrawable)
+                        first(details.get(),ImageView.class).getDrawable()).getBitmap());
+                assertNotNull(find(details.get(),"Loading title information…"));
+                source.set(find(details.get(),"Choose source"));
+                assertTrue(source.get().requestFocus());
+            });
+            assertTrue(requested.await(5,TimeUnit.SECONDS));
+            release.countDown();
+            waitFor(()->find(details.get(),"Enriched description")!=null);
+            onMain(()->{
+                assertSame(details.get(),root());
+                assertSame(source.get(),find(root(),"Choose source"));
+                assertSame(source.get(),root().findFocus());
+            });
+            onMain(activity::onBackPressed);
+            waitFor(()->root()==browse.get()&&root().findFocus()==selected.get());
+        }finally{
+            release.countDown();
+        }
+    }
+
+    @Test public void moviePostersShowCatalogAndVisibleLookupRatings()throws Exception{
+        JSONArray cards=new JSONArray()
+                .put(new JSONObject().put("id","tt10000").put("type","movie").put("name","Catalog score").put("imdbRating",8.4))
+                .put(new JSONObject().put("id","tt10001").put("type","movie").put("name","Fetched score"))
+                .put(new JSONObject().put("id","tt10002").put("type","movie").put("name","Unrated").put("imdbRating","N/A"))
+                .put(new JSONObject().put("id","tt10003").put("type","series").put("name","Series score").put("imdbRating","7.9"));
+        for(int n=4;n<12;n++){
+            cards.put(new JSONObject().put("id","tt1000"+n).put("type","movie").put("name","Offscreen "+n));
+        }
+        Set<String> lookedUp=ConcurrentHashMap.newKeySet();
+        StremioClient.Transport fixture=app.api.transport;
+        app.api.transport=(url,body)->{
+            if(url.startsWith(StremioClient.CINEMETA+"/meta/movie/")){
+                lookedUp.add(url.substring(url.lastIndexOf('/')+1));
+                JSONObject result=new JSONObject();
+                if(url.endsWith("/tt10001.json"))result.put("imdbRating","7.6");
+                return new JSONObject().put("meta",result);
+            }
+            if(url.contains("/catalog/"))return new JSONObject().put("metas",cards);
+            return fixture.read(url,body);
+        };
+        open();
+        waitFor(()->find(root(),"7.6")!=null&&find(root(),"8.4")!=null);
+        onMain(()->{
+            PosterCard first=(PosterCard)firstPoster(root());
+            assertEquals("Catalog score, IMDb 8.4 out of 10",first.getContentDescription());
+            assertNull(find(root(),"N/A"));
+            assertNull(find(root(),"7.9"));
+            assertTrue(lookedUp.contains("tt10001.json"));
+            assertFalse(lookedUp.contains("tt10000.json"));
+            assertFalse(lookedUp.contains("tt10003.json"));
+            assertFalse(lookedUp.contains("tt100011.json"));
+        });
+    }
+
+    @Test public void detailsKeepsChosenSeasonAndFocusedEpisodeWhenMetadataArrives()throws Exception{
+        JSONObject pilot=new JSONObject().put("id","show:1:1").put("season",1).put("episode",1).put("title","Pilot");
+        JSONObject episode=new JSONObject().put("id","show:2:1").put("season",2).put("episode",1).put("title","Arrival");
+        JSONObject next=new JSONObject().put("id","show:2:2").put("season",2).put("episode",2).put("title","Next");
+        JSONObject series=new JSONObject().put("id","show").put("type","series").put("name","Fixture series")
+                .put("videos",new JSONArray().put(pilot).put(episode));
+        app.addons.get(0).manifest.optJSONArray("resources").put(new JSONObject().put("name","meta")
+                .put("types",new JSONArray().put("series")));
+        StremioClient.Transport fixture=app.api.transport;
+        CountDownLatch release=new CountDownLatch(1);
+        app.api.transport=(url,body)->{
+            if(url.contains("/meta/")){
+                if(!release.await(10,TimeUnit.SECONDS))throw new IOException("Episode metadata fixture timed out");
+                return new JSONObject().put("meta",new JSONObject()
+                        .put("videos",new JSONArray().put(pilot).put(episode).put(next)));
+            }
+            if(url.contains("/catalog/"))return new JSONObject().put("metas",new JSONArray().put(series));
+            return fixture.read(url,body);
+        };
+        try{
+            open();
+            AtomicReference<View> selected=new AtomicReference<>();
+            onMain(()->firstPoster(root()).performClick());
+            waitFor(()->find(root(),"Season 1  ▾")!=null);
+            onMain(()->{
+                find(root(),"Season 1  ▾").performClick();
+                choose(browseDialog(),"Season 2");
+                selected.set(find(root(),"E1\nArrival"));
+                assertNotNull(selected.get());
+                assertTrue(selected.get().requestFocus());
+            });
+            release.countDown();
+            waitFor(()->find(root(),"E2\nNext")!=null);
+            onMain(()->{
+                assertNotNull(find(root(),"Season 2  ▾"));
+                assertSame(selected.get(),find(root(),"E1\nArrival"));
+                assertSame(selected.get(),root().findFocus());
+            });
+        }finally{
+            release.countDown();
+        }
+    }
+
     @Test public void catalogPaginationAndCardsSurviveDetailsAndSectionSwitchInvalidatesThem()throws Exception{
         open();live();onMain(()->find(root(),"View all  →").performClick());waitFor(()->find(root(),"Load more")!=null);onMain(()->find(root(),"Load more").performClick());waitFor(()->find(root(),"Fixture 39")!=null&&find(root(),"Load more")!=null);
         AtomicReference<View> catalog=new AtomicReference<>();onMain(()->{catalog.set(root());firstPoster(root()).performClick();});onMain(activity::onBackPressed);onMain(()->assertSame(catalog.get(),root()));
@@ -198,17 +383,100 @@ public class NavigationPlaybackTest {
     }
     private Dialog playerDialog(){List<?> list=(List<?>)field(field(activity,"playerPanel"),"dialogs");return (Dialog)list.get(list.size()-1);}
     private void choose(Dialog dialog,String label){View text=find(dialog.getWindow().getDecorView(),label);assertNotNull(text);View target=text;while(!target.isClickable()&&target.getParent() instanceof View)target=(View)target.getParent();assertTrue(target.isClickable());target.performClick();}
+    @Test public void playerSidePanelKeepsPlayingAndRestoresRemoteFocus()throws Exception{
+        open();
+        playFixture("movie");
+        PlayerPanel panel=(PlayerPanel)field(activity,"playerPanel");
+        ExoPlayer original=engine();
+        View audio=find(panel.view(),"Audio & subtitles");
+        View sources=find(panel.view(),"Sources");
+        View controls=panel.view().findViewWithTag("luma.player.transport");
+        onMain(()->{
+            original.setRepeatMode(Player.REPEAT_MODE_ONE);
+            assertTrue(audio.requestFocus());
+        });
+        i.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_CENTER);
+        waitFor(()->field(panel,"menu")!=null&&playerDialog().getWindow().getDecorView().hasWindowFocus());
+        AtomicLong position=new AtomicLong();
+        onMain(()->{
+            WindowManager.LayoutParams params=playerDialog().getWindow().getAttributes();
+            assertEquals(Gravity.RIGHT,params.gravity&Gravity.HORIZONTAL_GRAVITY_MASK);
+            assertEquals(activity.glass().u(400),params.width);
+            assertTrue(params.dimAmount<=.15f);
+            assertEquals(R.style.PlayerMenuAnimation,params.windowAnimations);
+            assertEquals(0f,controls.getAlpha(),0f);
+            position.set(original.getCurrentPosition());
+        });
+        waitFor(()->original.getCurrentPosition()>position.get()+300);
+        capture("player-audio-menu.png");
+        i.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_DOWN);
+        i.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_CENTER);
+        waitFor(()->find(playerDialog().getWindow().getDecorView(),"Off")!=null);
+        onMain(()->assertTrue(playerDialog().getCurrentFocus().isSelected()));
+        i.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK);
+        waitFor(()->field(panel,"menu")!=null&&playerDialog().getCurrentFocus()!=null
+                &&find(playerDialog().getCurrentFocus(),"Embedded subtitles")!=null);
+        i.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK);
+        waitFor(()->audio.hasWindowFocus()&&audio.hasFocus()&&controls.getAlpha()==1f);
+        i.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_LEFT);
+        waitFor(sources::hasFocus);
+        i.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_CENTER);
+        waitFor(()->field(panel,"menu")!=null&&playerDialog().getWindow().getDecorView().hasWindowFocus());
+        onMain(()->assertTrue(playerDialog().getCurrentFocus().isSelected()));
+        i.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_CENTER);
+        waitFor(()->sources.hasWindowFocus()&&sources.hasFocus()&&controls.getAlpha()==1f);
+        onMain(()->{assertSame(original,engine());assertTrue(original.isPlaying());});
+    }
+
+    @Test public void longSourceMenuScrollsToTheActiveChoiceAndKeepsPauseState()throws Exception{
+        open();
+        playFixture("movie");
+        PlayerPanel panel=(PlayerPanel)field(activity,"playerPanel");
+        PlayerActivity.Request request=(PlayerActivity.Request)field(panel,"request");
+        List<Stream> extra=new ArrayList<>();
+        for(int n=1;n<=15;n++){
+            JSONObject stream=new JSONObject().put("url",clip.toURI().toString())
+                    .put("name","Source "+n).put("description","A long description that wraps across several lines on a narrow screen");
+            extra.add(new Stream(stream,"Local video"));
+        }
+        View sources=find(panel.view(),"Sources");
+        onMain(()->{
+            engine().pause();
+            request.streams.addAll(extra);
+            sources.requestFocus();
+            sources.performClick();
+            choose(playerDialog(),"Source 12");
+        });
+        waitFor(()->field(panel,"menu")==null&&engine().getPlaybackState()==Player.STATE_READY);
+        onMain(()->{
+            assertFalse(engine().getPlayWhenReady());
+            assertTrue(sources.hasFocus());
+            sources.performClick();
+        });
+        waitFor(()->{
+            View row=playerDialog().getCurrentFocus();
+            android.graphics.Rect visible=new android.graphics.Rect();
+            return row!=null&&row.isSelected()&&find(row,"Source 12")!=null
+                    &&row.getGlobalVisibleRect(visible)&&visible.height()==row.getHeight();
+        });
+        i.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_DOWN);
+        waitFor(()->find(playerDialog().getCurrentFocus(),"Source 13")!=null);
+        i.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK);
+        waitFor(()->field(panel,"menu")==null&&sources.hasFocus());
+        onMain(()->{assertFalse(engine().getPlayWhenReady());assertEquals(12,field(panel,"sourceIndex"));});
+    }
+
     @Test public void nestedPlayerSubtitlesKeepDialogStateAndDoNotRestartPlayback()throws Exception{
         open();live();playFixture();AtomicReference<ExoPlayer> original=new AtomicReference<>();AtomicReference<Dialog> parent=new AtomicReference<>();
         onMain(()->{original.set(engine());engine().pause();Object panel=field(activity,"playerPanel");invoke(panel,"trackMenu",new Class<?>[]{});parent.set(playerDialog());choose(parent.get(),"Embedded subtitles");});
-        waitFor(()->!parent.get().isShowing()&&playerDialog().isShowing());
-        onMain(()->{Object panel=field(activity,"playerPanel");assertTrue((Boolean)field(panel,"dialogOpen"));assertTrue(playerDialog() instanceof GlassDialog);choose(playerDialog(),"Off");});
+        waitFor(()->parent.get().isShowing()&&find(parent.get().getWindow().getDecorView(),"Off")!=null);
+        onMain(()->{Object panel=field(activity,"playerPanel");assertTrue((Boolean)field(panel,"dialogOpen"));assertTrue(playerDialog() instanceof PlayerMenuDialog);choose(playerDialog(),"Off");});
         waitFor(()->!(Boolean)field(field(activity,"playerPanel"),"dialogOpen"));
         onMain(()->{assertSame(original.get(),engine());assertFalse(engine().getPlayWhenReady());assertTrue(engine().getTrackSelectionParameters().disabledTrackTypes.contains(androidx.media3.common.C.TRACK_TYPE_TEXT));});
     }
     @Test public void playerSourceAndSleepMenusCancelCleanlyAndReleaseDismissesOpenMenus()throws Exception{
         open();live();playFixture();AtomicReference<ExoPlayer> original=new AtomicReference<>();AtomicReference<Dialog> last=new AtomicReference<>();
-        onMain(()->{engine().pause();original.set(engine());invoke(field(activity,"playerPanel"),"sourceMenu",new Class<?>[]{});assertTrue(playerDialog() instanceof GlassDialog);playerDialog().cancel();});
+        onMain(()->{engine().pause();original.set(engine());invoke(field(activity,"playerPanel"),"sourceMenu",new Class<?>[]{});assertTrue(playerDialog() instanceof PlayerMenuDialog);playerDialog().cancel();});
         waitFor(()->!(Boolean)field(field(activity,"playerPanel"),"dialogOpen"));
         onMain(()->{assertSame(original.get(),engine());assertFalse(engine().getPlayWhenReady());invoke(field(activity,"playerPanel"),"sleepMenu",new Class<?>[]{});choose(playerDialog(),"In 30 minutes");});
         waitFor(()->!(Boolean)field(field(activity,"playerPanel"),"dialogOpen"));

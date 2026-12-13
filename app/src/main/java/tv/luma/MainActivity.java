@@ -6,6 +6,7 @@ import android.graphics.*;
 import android.graphics.drawable.*;
 import android.os.*;
 import android.text.*;
+import android.util.TypedValue;
 import android.view.*;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.*;
@@ -23,13 +24,17 @@ public final class MainActivity extends Activity {
     private LumaApp app;
     private Glass g;
     private FrameLayout root,shell,browser;
+    private View launchSplash;
     private PlayerPanel playerPanel;
+    private MoviePosterRatings movieRatings;
     private AppUpdateScreen updates;
     private TextView returnToPlayer;
     private final Map<String,BrowsePage> browsePages=new LinkedHashMap<>();
     private BrowsePage listing;
     private static final long LIVE_CACHE_MS=120_000L;
     private static final long LIVE_REFRESH_MS=300_000L;
+    private static final long HERO_SETTLE_MS=PosterRow.SLIDE_MS+40L;
+    private static final long HERO_ARTWORK_WAIT_MS=450L;
     private long nextLiveRefresh;
     private boolean liveRefreshing;
     private final android.util.LruCache<String,LiveCatalogPage> liveCache=new android.util.LruCache<>(24);
@@ -46,7 +51,10 @@ public final class MainActivity extends Activity {
         LinearLayout liveStatus;
         final Map<String,CatalogRow> catalogRows=new LinkedHashMap<>();
         View reorderButton;
-        Runnable heroArtwork;
+        Title heroTarget;
+        int heroGeneration;
+        Runnable heroLoad,heroFallback;
+        final Map<View,Point> focusedScroll=new LinkedHashMap<>();
     }
     private static final class CatalogRow {
         final Catalog catalog;
@@ -73,26 +81,72 @@ public final class MainActivity extends Activity {
     private Runnable pairPoll;
     private TextView pairStatus,pairCodeView,heroTitle,heroSubtitle,heroDescription;
     private ImageView pairQr,heroArt;
-    private Title hero,detail;
+    private Title hero;
     private View navFocus;
     private LinearLayout rows;
     private Catalog selectedCatalog;
     private int catalogOffset=0;
-    private String detailVideo="";
-    private String homeTab="Home",detailOrigin="Home",lastQuery="";
-    private int selectedSeason=-1;
+    private String homeTab="Home",lastQuery="";
     private Dialog sourcesDialog,exitDialog;
     private final List<Dialog> browseDialogs=new ArrayList<>();
 
 
-    @Override public void onCreate(Bundle state){super.onCreate(state);app=(LumaApp)getApplication();g=new Glass(this);g.setTheme(Glass.Theme.fromPreference(app.settings.getString("theme","")),null);shell=g.root();browser=new FrameLayout(this);shell.addView(browser,new FrameLayout.LayoutParams(-1,-1));returnToPlayer=g.button("Return to player",false,this::restorePlayer);g.at(shell,returnToPlayer,192,48,220,30);returnToPlayer.setVisibility(View.GONE);setContentView(shell);Glass.fullscreen(this);PlayerActivity.Request pending=getIntent().getBooleanExtra("playPending",false)?app.playback:null;if(app.connected()||app.guest||pending!=null)showHome("Home");else showPairing();if(pending!=null)play(pending.title,pending.videoId,pending.streams,pending.index);}
+    @Override public void onCreate(Bundle state){
+        setTheme(R.style.AppTheme);
+        super.onCreate(state);
+        app=(LumaApp)getApplication();
+        g=new Glass(this);
+        g.setTheme(Glass.Theme.fromPreference(app.settings.getString("theme","")),null);
+        shell=g.root();
+        browser=new FrameLayout(this);
+        shell.addView(browser,new FrameLayout.LayoutParams(-1,-1));
+        returnToPlayer=g.button("Return to player",false,this::restorePlayer);
+        g.at(shell,returnToPlayer,192,48,220,30);
+        returnToPlayer.setVisibility(View.GONE);
+        setContentView(shell);
+        movieRatings=new MoviePosterRatings(browser,app.api);
+        Glass.fullscreen(this);
+        PlayerActivity.Request pending=getIntent().getBooleanExtra("playPending",false)?app.playback:null;
+        if(app.connected()||app.guest||pending!=null)showHome("Home");
+        else showPairing();
+        if(pending!=null)play(pending.title,pending.videoId,pending.streams,pending.index);
+        else if(state==null)showLaunchSplash();
+    }
+
+    private void showLaunchSplash(){
+        FrameLayout splash=new FrameLayout(this);
+        splash.setBackgroundColor(getColor(R.color.luma_launch_background));
+        splash.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+        ImageView icon=new ImageView(this);
+        icon.setImageResource(R.drawable.icon);
+        int size=Math.round(TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP,132,
+                getResources().getDisplayMetrics()));
+        splash.addView(icon,new FrameLayout.LayoutParams(size,size,Gravity.CENTER));
+        launchSplash=splash;
+        shell.addView(splash,new FrameLayout.LayoutParams(-1,-1));
+        if(hasWindowFocus())dismissLaunchSplash();
+    }
+
+    @Override public void onWindowFocusChanged(boolean hasFocus){
+        super.onWindowFocusChanged(hasFocus);
+        if(hasFocus)dismissLaunchSplash();
+    }
+
+    private void dismissLaunchSplash(){
+        View splash=launchSplash;
+        if(splash==null)return;
+        launchSplash=null;
+        // The TV can draw the activity while the launcher still covers it.
+        main.postDelayed(()->splash.animate().alpha(0f).setDuration(160)
+                .withEndAction(()->shell.removeView(splash)).start(),680);
+    }
     @Override protected void onNewIntent(Intent intent){super.onNewIntent(intent);setIntent(intent);if(intent.getBooleanExtra("playPending",false)&&app.playback!=null){PlayerActivity.Request p=app.playback;play(p.title,p.videoId,p.streams,p.index);}}
     @Override protected void onStart(){super.onStart();active=true;if(pairing&&pairPoll!=null)main.post(pairPoll);}
     @Override protected void onResume(){super.onResume();Glass.fullscreen(this);if(playerPanel!=null)playerPanel.onResume();}
     @Override protected void onStop(){super.onStop();active=false;if(playerPanel!=null)playerPanel.onStop();if(pairPoll!=null)main.removeCallbacks(pairPoll);}
-    @Override protected void onDestroy(){screen++;invalidateBrowse();if(playerPanel!=null)playerPanel.release();if(updates!=null)updates.close();main.removeCallbacksAndMessages(null);if(exitDialog!=null)exitDialog.dismiss();for(Dialog dialog:new ArrayList<>(browseDialogs))dialog.dismiss();browseDialogs.clear();super.onDestroy();}
+    @Override protected void onDestroy(){screen++;invalidateBrowse();if(movieRatings!=null)movieRatings.close();if(playerPanel!=null)playerPanel.release();if(updates!=null)updates.close();main.removeCallbacksAndMessages(null);if(exitDialog!=null)exitDialog.dismiss();for(Dialog dialog:new ArrayList<>(browseDialogs))dialog.dismiss();browseDialogs.clear();super.onDestroy();}
     @Override protected void onActivityResult(int request,int result,Intent data){super.onActivityResult(request,result,data);if(updates!=null)updates.onResult(request,result);}
-    private FrameLayout newScreen(){screen++;pairing=false;pairCode="";navFocus=null;heroTitle=null;hero=null;if(pairPoll!=null)main.removeCallbacks(pairPoll);if(listing!=null&&root==listing.root)listing.focus=root.findFocus();root=g.root();browser.removeAllViews();browser.addView(root,new FrameLayout.LayoutParams(-1,-1));return root;}
+    private FrameLayout newScreen(){screen++;pairing=false;pairCode="";navFocus=null;heroTitle=null;hero=null;if(pairPoll!=null)main.removeCallbacks(pairPoll);saveBrowseFocus();root=g.root();browser.removeAllViews();browser.addView(root,new FrameLayout.LayoutParams(-1,-1));return root;}
 
     private BrowsePage rememberListing(String key){
         BrowsePage p=new BrowsePage();p.key=key;p.page=page;p.root=root;p.rows=rows;p.navFocus=navFocus;
@@ -100,14 +154,47 @@ public final class MainActivity extends Activity {
         browsePages.put(key,p);listing=p;return p;
     }
     private void invalidateBrowse(){for(BrowsePage p:browsePages.values())p.valid=false;browsePages.clear();listing=null;}
+    private void saveBrowseFocus(){
+        if(listing==null||root!=listing.root)return;
+        listing.focus=root.findFocus();
+        listing.focusedScroll.clear();
+        View ancestor=listing.focus;
+        while(ancestor!=null&&ancestor!=root){
+            if(ancestor instanceof PosterRow)((PosterRow)ancestor).finishSlide();
+            if(ancestor instanceof HorizontalScrollView||ancestor instanceof ScrollView)
+                listing.focusedScroll.put(ancestor,new Point(ancestor.getScrollX(),ancestor.getScrollY()));
+            ViewParent parent=ancestor.getParent();
+            ancestor=parent instanceof View?(View)parent:null;
+        }
+    }
+
     private boolean restoreListing(BrowsePage p){
         if(p==null||!p.valid)return false;
         screen++;pairing=false;if(pairPoll!=null)main.removeCallbacks(pairPoll);
-        if(listing!=null&&root==listing.root)listing.focus=root.findFocus();
+        saveBrowseFocus();
         listing=p;root=p.root;rows=p.rows;page=p.page;selectedCatalog=p.catalog;navFocus=p.navFocus;
         heroTitle=p.heroTitle;heroSubtitle=p.heroSubtitle;heroDescription=p.heroDescription;heroArt=p.heroArt;hero=p.hero;
         browser.removeAllViews();browser.addView(root,new FrameLayout.LayoutParams(-1,-1));
-        View target=p.focus!=null?p.focus:p.navFocus;if(target!=null)root.post(()->{if(root==p.root&&target.isAttachedToWindow())target.requestFocus();});return true;
+        View target=p.focus!=null?p.focus:p.navFocus;
+        if(target!=null)root.post(()->{
+            if(root!=p.root||!target.isAttachedToWindow())return;
+            target.requestFocus();
+            restoreBrowseScroll(p);
+            if(p.root.isLayoutRequested()&&!p.focusedScroll.isEmpty()){
+                p.root.getViewTreeObserver().addOnPreDrawListener(new ViewTreeObserver.OnPreDrawListener(){
+                    @Override public boolean onPreDraw(){
+                        p.root.getViewTreeObserver().removeOnPreDrawListener(this);
+                        if(root==p.root&&target.hasFocus())restoreBrowseScroll(p);
+                        return true;
+                    }
+                });
+            }
+        });
+        return true;
+    }
+
+    private static void restoreBrowseScroll(BrowsePage p){
+        p.focusedScroll.forEach((view,position)->view.scrollTo(position.x,position.y));
     }
     private void backToBrowse(){if(!restoreListing(listing))showHome(homeTab);}
     private <T> void browseTask(BrowsePage p,Callable<T> call,Consumer<T> success,Consumer<Exception> failure){
@@ -148,7 +235,7 @@ public final class MainActivity extends Activity {
         TextView headline=g.text("Everything you love.\nIn a new light.",59,Glass.WHITE,true);headline.setLineSpacing(g.u(2),1);headline.setLetterSpacing(-.035f);g.at(root,headline,720,160,76,220);
         TextView intro=g.text("Connect Stremio to bring your library, add-ons\nand the things you’re watching to your TV.",19,Glass.MUTED,false);intro.setLineSpacing(g.u(8),1);g.at(root,intro,650,70,80,402);
         LinearLayout steps=g.row();step(steps,"01","Open your phone’s camera");g.gap(steps,28);step(steps,"02","Scan & connect");g.at(root,steps,660,44,80,504);
-        TextView explore=g.button("Explore the interface   →",false,()->{newScreen();showLoading("Opening your cinema…");task(()->{app.refresh();return true;},v->showHome("Home"),e->{toast(StremioClient.readable(e));showPairing();});});g.at(root,explore,242,48,80,586);
+        TextView explore=g.button("Explore the interface   →",false,()->{newScreen();showLoading("Opening your cinema…");task(()->{app.refresh();return true;},v->showHome("Home"),e->{toast(StremioClient.readable(e));showPairing();});});g.at(root,explore,276,48,80,586);
         FrameLayout panel=new FrameLayout(this);g.material(panel,32);g.at(root,panel,342,478,850,143);
         TextView scan=g.text("CONNECT WITH STREMIO",11,Glass.MINT,true);scan.setLetterSpacing(.12f);scan.setGravity(Gravity.CENTER);g.at(panel,scan,300,30,21,27);
         FrameLayout qrShell=new FrameLayout(this);qrShell.setBackground(rounded(0xfff9fffc,20));g.at(panel,qrShell,258,258,42,75);
@@ -209,8 +296,9 @@ public final class MainActivity extends Activity {
     private void showHome(String selected){
         if(!selected.equals(homeTab))invalidateBrowse();
         if(restoreListing(browsePages.get("home:"+selected)))return;
-        newScreen();page=selected;homeTab=selected;detail=null;header(selected);
-        heroArt=g.image("",900);heroArt.setAlpha(.65f);g.at(root,heroArt,1280,600,0,86);root.removeView(heroArt);root.addView(heroArt,0,new FrameLayout.LayoutParams(-1,g.u(660)));
+        newScreen();page=selected;homeTab=selected;header(selected);
+        heroArt=new ImageView(this);heroArt.setScaleType(ImageView.ScaleType.CENTER_CROP);heroArt.setAlpha(.65f);
+        root.addView(heroArt,0,new FrameLayout.LayoutParams(-1,g.u(660)));
         View scrim=new View(this);scrim.setBackground(g.heroShade(false));root.addView(scrim,1,new FrameLayout.LayoutParams(-1,g.u(660)));
         View bottomFade=new View(this);bottomFade.setBackground(g.heroShade(true));FrameLayout.LayoutParams fade=new FrameLayout.LayoutParams(-1,g.u(400));fade.topMargin=g.u(310);root.addView(bottomFade,2,fade);
         TextView eyebrow=g.text("YOUR NEXT GREAT WATCH",11,g.accent(),true);eyebrow.setLetterSpacing(.14f);g.at(root,eyebrow,650,24,56,134);
@@ -218,9 +306,15 @@ public final class MainActivity extends Activity {
         heroSubtitle=g.text(app.connected()?"Connected to "+app.accountName:"Explore cinema · Connect to make it yours",13,Glass.MINT,false);g.at(root,heroSubtitle,680,24,56,298);
         heroDescription=g.text("Your films, series and favourites, together in a different light.",14,Glass.MUTED,false);heroDescription.setMaxLines(2);heroDescription.setEllipsize(TextUtils.TruncateAt.END);g.at(root,heroDescription,650,48,56,331);
         ScrollView scroll=new ScrollView(this);scroll.setClipChildren(true);scroll.setClipToPadding(true);scroll.setVerticalScrollBarEnabled(false);scroll.setFillViewport(false);rows=g.column();rows.setPadding(g.u(50),g.u(12),g.u(50),g.u(35));scroll.addView(rows);g.at(root,scroll,1280,291,0,386);
-        footer("↑ ↓  Browse rows     ← →  Explore     OK  Open title                                   "+(app.connected()?"STREMIO CONNECTED":"PREVIEW · Connect in Settings"));
+        footer("↑ ↓  Title rows     ← →  Titles     OK  Details     ← from first title: View all");
         if(navFocus!=null)navFocus.requestFocus();
         final BrowsePage p=rememberListing("home:"+selected);
+        if(p.navFocus!=null)p.navFocus.setOnKeyListener((view,key,event)->{
+            if(key!=KeyEvent.KEYCODE_DPAD_DOWN||event.getAction()!=KeyEvent.ACTION_DOWN)return false;
+            List<PosterRow> posterRows=new ArrayList<>();
+            collectPosterRows(p.rows,posterRows);
+            return !posterRows.isEmpty()&&posterRows.get(0).titles.get(0).requestFocus();
+        });
         if(!"Library".equals(selected)){
             TextView reorder=g.button("Reorder rows",false,()->showRowOrder(p,null));
             reorder.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX,g.u(14));
@@ -469,34 +563,142 @@ public final class MainActivity extends Activity {
         }
         String suffix="Home".equals(selected)?" · "+("series".equals(catalog.type)?"Series":"movie".equals(catalog.type)?"Movies":catalog.type):"";
         addTitleRow(section,catalog.name+suffix,items,()->showCatalog(catalog),p);
-        if(p.hero==null)updateHero(p,items.get(0));
+        if(p.heroTarget==null)updateHero(p,items.get(0));
     }
 
     private void updateHero(BrowsePage p,Title title){
-        boolean first=p.hero==null;
-        p.hero=title;
-        if(p.heroTitle==null)return;
-        p.heroTitle.setText(title.name);
-        p.heroSubtitle.setText(("series".equals(title.type)?"SERIES":"movie".equals(title.type)?"FILM":title.type.toUpperCase(Locale.ROOT))+(!title.year.isEmpty()?"   ·   "+title.year:"")+"   ·   YOUR STREMIO");
-        p.heroDescription.setText(title.description.isEmpty()?"Press OK to explore this title, find a source and settle in.":title.description);
+        if(!p.valid||p.heroTitle==null||p.heroTarget==title)return;
+        boolean first=p.heroTarget==null;
+        p.heroTarget=title;
+        int generation=++p.heroGeneration;
+        if(p.heroLoad!=null)main.removeCallbacks(p.heroLoad);
+        if(p.heroFallback!=null)main.removeCallbacks(p.heroFallback);
+        if(p.hero==title)return;
+
         String image=title.background;
         if(image.isEmpty()&&title.id.startsWith("tt"))image="https://images.metahub.space/background/large/"+StremioClient.path(title.id)+"/img";
         String artwork=image;
-        if(p.heroArtwork!=null)main.removeCallbacks(p.heroArtwork);
-        p.heroArtwork=()->{if(p.valid)Glass.load(p.heroArt,artwork,g.u(1100),!artwork.isEmpty());};
-        if(first)p.heroArtwork.run();else main.postDelayed(p.heroArtwork,150);
+        p.heroLoad=()->{
+            if(!p.valid||p.heroGeneration!=generation)return;
+            if(artwork.isEmpty()){
+                presentHero(p,title,null);
+                return;
+            }
+            p.heroFallback=()->{
+                if(p.valid&&p.heroGeneration==generation)presentHero(p,title,null);
+            };
+            main.postDelayed(p.heroFallback,HERO_ARTWORK_WAIT_MS);
+            ArtworkLoader.load(this,artwork,g.u(1100),false,bitmap->{
+                if(!p.valid||p.heroGeneration!=generation)return;
+                main.removeCallbacks(p.heroFallback);
+                if(p.hero!=title)presentHero(p,title,bitmap);
+                else if(bitmap!=null)showHeroArtwork(p,bitmap);
+            });
+        };
+        if(first)p.heroLoad.run();
+        else main.postDelayed(p.heroLoad,HERO_SETTLE_MS);
     }
+
+    private void presentHero(BrowsePage p,Title title,Bitmap bitmap){
+        p.hero=title;
+        p.heroTitle.setText(title.name);
+        p.heroSubtitle.setText(("series".equals(title.type)?"SERIES":"movie".equals(title.type)?"FILM":title.type.toUpperCase(Locale.ROOT))+(!title.year.isEmpty()?"   ·   "+title.year:"")+"   ·   YOUR STREMIO");
+        p.heroDescription.setText(title.description.isEmpty()?"Press OK to explore this title, find a source and settle in.":title.description);
+        showHeroArtwork(p,bitmap);
+    }
+
+    private void showHeroArtwork(BrowsePage p,Bitmap bitmap){
+        p.heroArt.animate().cancel();
+        if(bitmap==null)p.heroArt.setImageDrawable(null);
+        else p.heroArt.setImageBitmap(bitmap);
+        p.heroArt.setAlpha(0f);
+        if(bitmap!=null)p.heroArt.animate().alpha(.65f).setDuration(160).start();
+    }
+
     private void addTitleRow(LinearLayout parent,String name,List<Title> titles,Runnable more){addTitleRow(parent,name,titles,more,listing);}
     private void addTitleRow(LinearLayout parent,String name,List<Title> titles,Runnable more,BrowsePage p){
-        LinearLayout label=g.row();TextView heading=g.text(name,20,Glass.WHITE,true);label.addView(heading,new LinearLayout.LayoutParams(0,-2,1));if(more!=null){TextView all=g.button("View all  →",false,more);all.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX,g.u(12));all.setMinHeight(0);all.setPadding(g.u(15),g.u(7),g.u(15),g.u(7));label.addView(all,new LinearLayout.LayoutParams(-2,g.u(32)));}parent.addView(label);g.spacer(parent,12);
-        HorizontalScrollView scroller=new HorizontalScrollView(this);scroller.setHorizontalScrollBarEnabled(false);scroller.setClipToPadding(false);scroller.setClipChildren(false);LinearLayout cards=g.row();cards.setPadding(g.u(6),g.u(8),g.u(10),g.u(8));scroller.addView(cards);
-        for(Title title:titles.subList(0,Math.min(30,titles.size()))){
-            PosterCard card=new PosterCard(g,title,()->{if(p!=null)updateHero(p,title);},()->showDetails(title));
-            cards.addView(card,new LinearLayout.LayoutParams(g.u(PosterCard.WIDTH),g.u(PosterCard.HEIGHT)));
-            g.gap(cards,17);
+        LinearLayout label=g.row();
+        TextView heading=g.text(name,20,Glass.WHITE,true);
+        label.addView(heading,new LinearLayout.LayoutParams(0,-2,1));
+        TextView all=more==null?null:g.button("View all  →",false,more);
+        if(all!=null){
+            all.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX,g.u(12));
+            all.setMinHeight(0);
+            all.setPadding(g.u(15),g.u(7),g.u(15),g.u(7));
+            label.addView(all,new LinearLayout.LayoutParams(-2,g.u(32)));
         }
-        parent.addView(scroller,new LinearLayout.LayoutParams(-1,g.u(PosterCard.HEIGHT+20)));g.spacer(parent,20);
+        parent.addView(label);
+        g.spacer(parent,12);
+        PosterRow row=new PosterRow(g);
+        for(Title title:titles.subList(0,Math.min(30,titles.size()))){
+            PosterCard card=titleCard(title,()->{if(p!=null)updateHero(p,title);});
+            row.titles.add(card);
+            row.cards.addView(card,new LinearLayout.LayoutParams(g.u(PosterCard.WIDTH),g.u(PosterCard.HEIGHT)));
+            g.gap(row.cards,17);
+            card.setOnKeyListener((view,key,event)->event.getAction()==KeyEvent.ACTION_DOWN
+                    &&movePosterFocus(p,row,card,all,key));
+        }
+        if(all!=null&&!row.titles.isEmpty()){
+            PosterCard first=row.titles.get(0);
+            all.setNextFocusRightId(first.getId());
+            all.setNextFocusDownId(first.getId());
+        }
+        parent.addView(row,new LinearLayout.LayoutParams(-1,g.u(PosterCard.HEIGHT+20)));
+        g.spacer(parent,20);
     }
+
+    private boolean movePosterFocus(BrowsePage p,PosterRow row,PosterCard card,View all,int key){
+        if(key==KeyEvent.KEYCODE_DPAD_LEFT||key==KeyEvent.KEYCODE_DPAD_RIGHT){
+            int offset=key==KeyEvent.KEYCODE_DPAD_LEFT?-1:1;
+            int next=row.titles.indexOf(card)+offset;
+            if(next>=0&&next<row.titles.size())row.focusTitle(row.titles.get(next));
+            else if(next<0&&all!=null){row.finishSlide();all.requestFocus();}
+            return true;
+        }
+        if(p==null||!p.valid||(key!=KeyEvent.KEYCODE_DPAD_UP&&key!=KeyEvent.KEYCODE_DPAD_DOWN))return false;
+
+        row.finishSlide();
+        List<PosterRow> posterRows=new ArrayList<>();
+        collectPosterRows(p.rows,posterRows);
+        int current=posterRows.indexOf(row);
+        if(current<0)return false;
+        int next=current+(key==KeyEvent.KEYCODE_DPAD_UP?-1:1);
+        if(next<0){
+            return p.navFocus!=null&&p.navFocus.requestFocus();
+        }
+        if(next<posterRows.size()){
+            PosterRow target=posterRows.get(next);
+            int[] origin=new int[2];
+            card.getLocationInWindow(origin);
+            int currentCenter=origin[0]+card.getWidth()/2;
+            target.cards.getLocationInWindow(origin);
+            int relativeCenter=currentCenter-origin[0];
+            PosterCard nearest=target.titles.get(0);
+            int distance=Integer.MAX_VALUE;
+            for(PosterCard candidate:target.titles){
+                int candidateDistance=Math.abs(candidate.getLeft()+candidate.getWidth()/2-relativeCenter);
+                if(candidateDistance<distance){
+                    nearest=candidate;
+                    distance=candidateDistance;
+                }
+            }
+            return nearest.requestFocus();
+        }
+        return false;
+    }
+
+    private static void collectPosterRows(LinearLayout container,List<PosterRow> result){
+        for(int i=0;i<container.getChildCount();i++){
+            View child=container.getChildAt(i);
+            if(child instanceof PosterRow){
+                PosterRow row=(PosterRow)child;
+                if(row.isShown()&&!row.titles.isEmpty())result.add(row);
+            }else if(child instanceof LinearLayout){
+                collectPosterRows((LinearLayout)child,result);
+            }
+        }
+    }
+
     private void empty(LinearLayout parent,String title,String message,String action,Runnable click){LinearLayout panel=g.column();g.pad(panel,22,20);g.material(panel,22);panel.addView(g.text(title,23,Glass.WHITE,true));g.spacer(panel,10);panel.addView(g.text(message,15,Glass.MUTED,false));g.spacer(panel,18);panel.addView(g.button(action,false,click),new LinearLayout.LayoutParams(-2,g.u(45)));parent.addView(panel,new LinearLayout.LayoutParams(-1,-2));}
 
     private void showCatalog(Catalog catalog){
@@ -521,11 +723,18 @@ public final class MainActivity extends Activity {
                 parent.addView(line);
                 used=0;
             }
-            PosterCard card=new PosterCard(g,title,null,()->showDetails(title));
+            PosterCard card=titleCard(title,null);
             line.addView(card,new LinearLayout.LayoutParams(g.u(PosterCard.WIDTH),g.u(PosterCard.HEIGHT)));
             g.gap(line,17);
             used+=slotWidth;
         }
+    }
+
+    private PosterCard titleCard(Title title,Runnable focused){
+        PosterCard card=new PosterCard(g,title,focused,selected->showDetails(title,selected));
+        String id=title.imdbMovieId();
+        if(!id.isEmpty()&&imdbRating(title.json).isEmpty())movieRatings.watch(card,id);
+        return card;
     }
 
     private void showSearch(){
@@ -537,49 +746,236 @@ public final class MainActivity extends Activity {
     }
     private void performSearch(String query){query=query.trim();if(query.isEmpty())return;final String q=query;lastQuery=q;final int serial=++searchSerial;final BrowsePage p=listing;p.rows.removeAllViews();p.rows.addView(g.text("Searching for “"+q+"”…",18,Glass.MUTED,false));browseTask(p,()->app.api.search(app.addons,q),items->{if(serial!=searchSerial)return;p.rows.removeAllViews();if(items.isEmpty())empty(p.rows,"No matches this time","Try another title or add a search catalog in Stremio.","Back to Home",()->showHome("Home"));else addGrid(p.rows,items);},e->{if(serial!=searchSerial)return;p.rows.removeAllViews();empty(p.rows,"Search couldn’t finish",StremioClient.readable(e),"Try again",()->performSearch(q));});}
 
-    private void showDetails(Title title){
-        detailOrigin=page;selectedSeason=-1;newScreen();page="Details";detail=title;renderDetails(title,false);task(()->app.api.meta(app.addons,title),meta->{detail=meta;renderDetails(meta,true);},e->toast("Showing available title information. "+StremioClient.readable(e)));
-    }
-    private void renderDetails(Title title,boolean loaded){
-        root.removeAllViews();
-        boolean cinema=g.theme()==Glass.Theme.CINEMA;
-        int[] background=cinema?g.theme().surface:new int[]{0xff122f3a,0xff171a32,0xff0a1420};
-        root.setBackground(new GradientDrawable(GradientDrawable.Orientation.TL_BR,background));
-        ImageView art=g.image(title.background,g.u(1200));g.at(root,art,1280,720,0,0);
-        int[] scrim=cinema?new int[]{0xff0c0d12,0xf00c0d12,0x780c0d12,0x380c0d12}:
-                new int[]{0xff0a1420,0xf00a1420,0xa0101423,0x850b1120};
-        View shade=new View(this);shade.setBackground(new GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT,scrim));g.at(root,shade,1280,720,0,0);
-        brand();TextView back=g.button("←  Back",false,this::backFromDetails);g.at(root,back,130,46,1098,30);
-        String kind="series".equals(title.type)?"SERIES":"movie".equals(title.type)?"FILM":title.type.toUpperCase(Locale.ROOT);TextView eyebrow=g.text(kind+"   /   "+(title.year.isEmpty()?"ON YOUR STREMIO":title.year),12,g.accent(),true);eyebrow.setLetterSpacing(.12f);g.at(root,eyebrow,850,25,56,135);
-        TextView name=g.text(title.name,47,Glass.WHITE,true);name.setLetterSpacing(-.025f);name.setMaxLines(2);name.setEllipsize(TextUtils.TruncateAt.END);g.at(root,name,850,114,52,178);
-        String rating=text(title.json,"imdbRating"),runtime=text(title.json,"runtime");JSONArray genres=title.json.optJSONArray("genres");String facts=(!rating.isEmpty()?"★ "+rating+"    ":"")+runtime;if(genres!=null)for(int i=0;i<Math.min(3,genres.length());i++)facts+="    "+genres.optString(i);g.at(root,g.text(facts,14,g.accent(),false),850,28,56,303);
-        TextView description=g.text(title.description.isEmpty()?(loaded?"Discover available sources for this title.":"Loading title information…"):title.description,17,Glass.MUTED,false);description.setMaxLines(4);description.setEllipsize(TextUtils.TruncateAt.END);description.setLineSpacing(g.u(6),1);g.at(root,description,800,112,56,347);
-        LinearLayout actions=g.row();List<Video> videos=title.videos();String initial=title.id;
-        JSONObject item=app.libraryItem(title.id);JSONObject state=item==null?null:item.optJSONObject("state");String last=state==null?"":text(state,"video_id");if("series".equals(title.type)){
-            if(!last.isEmpty())initial=last;else for(Video v:videos)if(v.season>0&&!v.isFuture()){initial=v.id;break;}
+    private void showDetails(Title title,PosterCard card){
+        Bitmap artwork=card.displayedArtwork();
+        if(listing!=null&&listing.hero!=null&&listing.heroArt!=null&&listing.hero.id.equals(title.id)
+                &&listing.hero.type.equals(title.type)&&listing.heroArt.getDrawable() instanceof BitmapDrawable){
+            artwork=((BitmapDrawable)listing.heroArt.getDrawable()).getBitmap();
         }
-        final String video=initial;detailVideo=video;long resume=app.resume(title.id,video);
-        TextView play=g.button((resume>0?"▶  Resume":"▶  Watch now"),true,()->{
-            if("series".equals(title.type)&&video.equals(title.id)){toast("Choose an episode below when the episode list has loaded.");return;}
-            findStreams(title,video,null,false);
-        });actions.addView(play,new LinearLayout.LayoutParams(-2,g.u(51)));g.gap(actions,14);
-        TextView sources=g.button("Choose source",false,()->findStreams(title,video,null,true));actions.addView(sources,new LinearLayout.LayoutParams(-2,g.u(51)));g.gap(actions,14);
-        if(app.connected()){TextView libraryButton=g.button(app.saved(title.id)?"✓  In library":"＋  Library",false,()->{});libraryButton.setOnClickListener(v->{libraryButton.setEnabled(false);app.toggleLibrary(title,saved->{libraryButton.setEnabled(true);libraryButton.setText(saved?"✓  In library":"＋  Library");toast(saved?"Saved to library":"Removed from library");});});actions.addView(libraryButton,new LinearLayout.LayoutParams(-2,g.u(51)));}
-        g.at(root,actions,1160,57,56,479);
-        if(!videos.isEmpty()){
-            HorizontalScrollView episodes=new HorizontalScrollView(this);episodes.setHorizontalScrollBarEnabled(false);episodes.setClipToPadding(false);LinearLayout line=g.row();line.setPadding(g.u(6),g.u(8),g.u(10),g.u(10));episodes.addView(line);
-            SortedSet<Integer> seasons=new TreeSet<>();for(Video v:videos)seasons.add(v.season);if(selectedSeason<0){selectedSeason=seasons.contains(1)?1:seasons.first();for(Video v:videos)if(v.id.equals(video))selectedSeason=v.season;}
-            populateEpisodes(line,title,videos,selectedSeason);
-            TextView seasonButton=g.button(selectedSeason==0?"Specials  ▾":"Season "+selectedSeason+"  ▾",false,()->{
-                List<Integer> numbers=new ArrayList<>(seasons);String[] names=new String[numbers.size()];for(int i=0;i<names.length;i++)names[i]=numbers.get(i)==0?"Specials":"Season "+numbers.get(i);
-                modal(GlassDialog.choices(g,"Choose a season",title.name,names,numbers.indexOf(selectedSeason),index->{selectedSeason=numbers.get(index);renderDetails(title,loaded);})).show();
-            });seasonButton.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX,g.u(13));seasonButton.setPadding(g.u(14),g.u(4),g.u(14),g.u(4));seasonButton.setMinHeight(0);g.at(root,seasonButton,145,35,56,550);g.at(root,episodes,1174,98,50,591);
-        }else{
-            String credits="";JSONArray cast=title.json.optJSONArray("cast");if(cast!=null){List<String> names=new ArrayList<>();for(int i=0;i<Math.min(5,cast.length());i++)names.add(cast.optString(i));credits="STARRING   "+String.join("  ·  ",names);}TextView castText=g.text(credits,13,Glass.MUTED,false);castText.setMaxLines(2);g.at(root,castText,1080,66,56,578);
-        }
-        play.requestFocus();
+
+        newScreen();
+        page="Details";
+        DetailsPane pane=new DetailsPane(artwork);
+        pane.show(title,false);
+        pane.play.requestFocus();
+        root.setAlpha(.88f);
+        root.animate().alpha(1f).setDuration(160).start();
+        task(()->app.api.meta(app.addons,title),meta->pane.show(meta,true),error->{
+            pane.show(title,true);
+            toast("Showing available title information. "+StremioClient.readable(error));
+        });
     }
-    private void populateEpisodes(LinearLayout line,Title title,List<Video> videos,int season){for(Video v:videos){if(v.season!=season)continue;String label=(v.isFuture()?"UPCOMING  ·  ":"")+"E"+v.episode+"\n"+(v.name.isEmpty()?"Episode "+v.episode:v.name);TextView episode=g.button(label,false,()->{if(v.isFuture()){toast("This episode hasn’t aired yet.");return;}findStreams(title,v.id,v.json.optJSONArray("streams"),false);});episode.setMaxLines(2);episode.setEllipsize(TextUtils.TruncateAt.END);episode.setGravity(Gravity.CENTER_VERTICAL);episode.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX,g.u(13));episode.setPadding(g.u(17),g.u(10),g.u(17),g.u(10));line.addView(episode,new LinearLayout.LayoutParams(g.u(208),g.u(75)));g.gap(line,12);}}
+
+    private final class DetailsPane {
+        final ImageView art;
+        final TextView eyebrow,name,facts,description,play,season,cast,library;
+        final HorizontalScrollView episodeScroller;
+        final LinearLayout episodeRow;
+        Title title;
+        String videoId,artworkUrl;
+        List<Video> videos=Collections.emptyList();
+        final SortedSet<Integer> seasons=new TreeSet<>();
+        int selectedSeason=-1;
+        boolean seasonChosen;
+
+        DetailsPane(Bitmap initialArtwork){
+            boolean cinema=g.theme()==Glass.Theme.CINEMA;
+            int[] background=cinema?g.theme().surface:new int[]{0xff122f3a,0xff171a32,0xff0a1420};
+            root.setBackground(new GradientDrawable(GradientDrawable.Orientation.TL_BR,background));
+            art=g.image("",g.u(1200));
+            if(initialArtwork!=null)art.setImageBitmap(initialArtwork);
+            g.at(root,art,1280,720,0,0);
+
+            int[] scrim=cinema?new int[]{0xff0c0d12,0xf00c0d12,0x780c0d12,0x380c0d12}:
+                    new int[]{0xff0a1420,0xf00a1420,0xa0101423,0x850b1120};
+            View shade=new View(MainActivity.this);
+            shade.setBackground(new GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT,scrim));
+            g.at(root,shade,1280,720,0,0);
+
+            brand();
+            g.at(root,g.button("←  Back",false,MainActivity.this::backFromDetails),130,46,1098,30);
+            eyebrow=g.text("",12,g.accent(),true);
+            eyebrow.setLetterSpacing(.12f);
+            g.at(root,eyebrow,850,25,56,135);
+            name=g.text("",47,Glass.WHITE,true);
+            name.setLetterSpacing(-.025f);
+            name.setMaxLines(2);
+            name.setEllipsize(TextUtils.TruncateAt.END);
+            g.at(root,name,850,122,52,178);
+            facts=g.text("",14,g.accent(),false);
+            g.at(root,facts,850,28,56,303);
+            description=g.text("",17,Glass.MUTED,false);
+            description.setMaxLines(4);
+            description.setEllipsize(TextUtils.TruncateAt.END);
+            description.setLineSpacing(g.u(6),1);
+            g.at(root,description,800,112,56,347);
+
+            LinearLayout actions=g.row();
+            play=g.button("▶  Watch now",true,()->{
+                if("series".equals(title.type)&&videoId.equals(title.id)){
+                    toast("Choose an episode below when the episode list has loaded.");
+                    return;
+                }
+                findStreams(title,videoId,null,false);
+            });
+            actions.addView(play,new LinearLayout.LayoutParams(-2,g.u(51)));
+            g.gap(actions,14);
+            TextView sources=g.button("Choose source",false,()->findStreams(title,videoId,null,true));
+            actions.addView(sources,new LinearLayout.LayoutParams(-2,g.u(51)));
+            if(app.connected()){
+                g.gap(actions,14);
+                library=g.button("",false,()->{});
+                library.setOnClickListener(v->{
+                    library.setEnabled(false);
+                    app.toggleLibrary(title,saved->{
+                        library.setEnabled(true);
+                        library.setText(saved?"✓  In library":"＋  Library");
+                        toast(saved?"Saved to library":"Removed from library");
+                    });
+                });
+                actions.addView(library,new LinearLayout.LayoutParams(-2,g.u(51)));
+            }else library=null;
+            g.at(root,actions,1160,57,56,479);
+
+            season=g.button("",false,this::chooseSeason);
+            season.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX,g.u(13));
+            season.setPadding(g.u(14),g.u(4),g.u(14),g.u(4));
+            season.setMinHeight(0);
+            g.at(root,season,145,35,56,550);
+            episodeScroller=new HorizontalScrollView(MainActivity.this);
+            episodeScroller.setHorizontalScrollBarEnabled(false);
+            episodeScroller.setClipToPadding(false);
+            episodeRow=g.row();
+            episodeRow.setPadding(g.u(6),g.u(8),g.u(10),g.u(10));
+            episodeScroller.addView(episodeRow);
+            g.at(root,episodeScroller,1174,98,50,591);
+            cast=g.text("",13,Glass.MUTED,false);
+            cast.setMaxLines(2);
+            g.at(root,cast,1080,66,56,578);
+        }
+
+        void show(Title updated,boolean loaded){
+            boolean first=title==null;
+            title=updated;
+            String nextArtwork=title.background.isEmpty()?title.landscapeArtwork():title.background;
+            if(!nextArtwork.isEmpty()&&!nextArtwork.equals(artworkUrl)){
+                artworkUrl=nextArtwork;
+                Glass.load(art,artworkUrl,g.u(1200),true);
+            }
+
+            String kind="series".equals(title.type)?"SERIES":"movie".equals(title.type)?"FILM":title.type.toUpperCase(Locale.ROOT);
+            eyebrow.setText(kind+"   /   "+(title.year.isEmpty()?"ON YOUR STREMIO":title.year));
+            name.setText(title.name);
+            String rating=text(title.json,"imdbRating");
+            StringBuilder detailFacts=new StringBuilder(rating.isEmpty()?"":"★ "+rating+"    ");
+            detailFacts.append(text(title.json,"runtime"));
+            JSONArray genres=title.json.optJSONArray("genres");
+            if(genres!=null)for(int i=0;i<Math.min(3,genres.length());i++)detailFacts.append("    ").append(genres.optString(i));
+            facts.setText(detailFacts);
+            description.setText(title.description.isEmpty()
+                    ?(loaded?"Discover available sources for this title.":"Loading title information…"):title.description);
+
+            videos=title.videos();
+            videoId=defaultVideo();
+            play.setText(app.resume(title.id,videoId)>0?"▶  Resume":"▶  Watch now");
+            if(first&&library!=null)library.setText(app.saved(title.id)?"✓  In library":"＋  Library");
+            seasons.clear();
+            for(Video video:videos)seasons.add(video.season);
+            if(seasons.isEmpty()){
+                if(season.hasFocus()||episodeScroller.hasFocus())play.requestFocus();
+                season.setVisibility(View.GONE);
+                episodeScroller.setVisibility(View.GONE);
+                cast.setVisibility(View.VISIBLE);
+                List<String> names=new ArrayList<>();
+                JSONArray credits=title.json.optJSONArray("cast");
+                if(credits!=null)for(int i=0;i<Math.min(5,credits.length());i++)names.add(credits.optString(i));
+                cast.setText(names.isEmpty()?"":"STARRING   "+String.join("  ·  ",names));
+                return;
+            }
+            if(!seasonChosen||!seasons.contains(selectedSeason)){
+                selectedSeason=seasons.contains(1)?1:seasons.first();
+                for(Video video:videos)if(video.id.equals(videoId))selectedSeason=video.season;
+            }
+            cast.setVisibility(View.GONE);
+            season.setVisibility(View.VISIBLE);
+            episodeScroller.setVisibility(View.VISIBLE);
+            updateEpisodes();
+        }
+
+        private String defaultVideo(){
+            if(!"series".equals(title.type))return title.id;
+            JSONObject item=app.libraryItem(title.id);
+            JSONObject state=item==null?null:item.optJSONObject("state");
+            String last=state==null?"":text(state,"video_id");
+            if(!last.isEmpty())return last;
+            for(Video video:videos)if(video.season>0&&!video.isFuture())return video.id;
+            return title.id;
+        }
+
+        private void chooseSeason(){
+            List<Integer> numbers=new ArrayList<>(seasons);
+            String[] names=new String[numbers.size()];
+            for(int i=0;i<names.length;i++)names[i]=numbers.get(i)==0?"Specials":"Season "+numbers.get(i);
+            modal(GlassDialog.choices(g,"Choose a season",title.name,names,numbers.indexOf(selectedSeason),index->{
+                int next=numbers.get(index);
+                if(!seasons.contains(next))return;
+                seasonChosen=true;
+                season.requestFocus();
+                if(selectedSeason==next)return;
+                selectedSeason=next;
+                updateEpisodes();
+                episodeScroller.scrollTo(0,0);
+            })).show();
+        }
+
+        private void updateEpisodes(){
+            season.setText(selectedSeason==0?"Specials  ▾":"Season "+selectedSeason+"  ▾");
+            Map<String,ArrayDeque<TextView>> existing=new HashMap<>();
+            for(int i=0;i<episodeRow.getChildCount();i++){
+                TextView button=(TextView)episodeRow.getChildAt(i);
+                existing.computeIfAbsent((String)button.getTag(),id->new ArrayDeque<>()).add(button);
+            }
+            View focused=episodeRow.findFocus();
+            int position=0;
+            for(Video video:videos){
+                if(video.season!=selectedSeason)continue;
+                ArrayDeque<TextView> matches=existing.get(video.id);
+                TextView button=matches==null||matches.isEmpty()?episodeButton(video.id):matches.removeFirst();
+                button.setText((video.isFuture()?"UPCOMING  ·  ":"")+"E"+video.episode+"\n"
+                        +(video.name.isEmpty()?"Episode "+video.episode:video.name));
+                button.setOnClickListener(v->{
+                    if(video.isFuture())toast("This episode hasn’t aired yet.");
+                    else findStreams(title,video.id,video.json.optJSONArray("streams"),false);
+                });
+                if(episodeRow.indexOfChild(button)!=position){
+                    episodeRow.removeView(button);
+                    episodeRow.addView(button,position);
+                }
+                position++;
+            }
+            if(episodeRow.getChildCount()>position)
+                episodeRow.removeViews(position,episodeRow.getChildCount()-position);
+            if(focused!=null){
+                if(focused.getParent()!=episodeRow)season.requestFocus();
+                else if(!focused.hasFocus())focused.requestFocus();
+            }
+        }
+
+        private TextView episodeButton(String id){
+            TextView button=g.button("",false,()->{});
+            button.setTag(id);
+            button.setMaxLines(2);
+            button.setEllipsize(TextUtils.TruncateAt.END);
+            button.setGravity(Gravity.CENTER_VERTICAL);
+            button.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX,g.u(13));
+            button.setPadding(g.u(17),g.u(10),g.u(14),g.u(10));
+            LinearLayout.LayoutParams params=new LinearLayout.LayoutParams(g.u(208),g.u(75));
+            params.setMarginEnd(g.u(12));
+            button.setLayoutParams(params);
+            return button;
+        }
+    }
+
     private void backFromDetails(){backToBrowse();}
     private void findStreams(Title title,String videoId,JSONArray embedded,boolean forceList){
         if(!app.connected()&&app.guest){toast("Connect Stremio to use your streaming add-ons.");showPairing();return;}

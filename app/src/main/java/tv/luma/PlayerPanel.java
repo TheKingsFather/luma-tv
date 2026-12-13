@@ -18,6 +18,7 @@ import androidx.media3.ui.AspectRatioFrameLayout;
 import androidx.media3.ui.PlayerView;
 import org.json.*;
 import java.util.*;
+import java.util.function.IntConsumer;
 import static tv.luma.Models.*;
 
 @androidx.annotation.OptIn(markerClass = androidx.media3.common.util.UnstableApi.class)
@@ -33,6 +34,7 @@ public final class PlayerPanel {
     private final MainActivity activity;
     private boolean closed,mini,backgroundWasPlaying;
     private final List<Dialog> dialogs=new ArrayList<>();
+    private PlayerMenuDialog menu;
     private FrameLayout miniBar;
     private TextView miniPlay,qualityLabel,miniQuality;
     private boolean isFinishing(){return closed||activity.isFinishing()||activity.isDestroyed();}
@@ -67,6 +69,7 @@ public final class PlayerPanel {
         build();prepare(app.resume(title.id,id));loadSubtitles();handler.post(ticker);
     }
     public void setMini(boolean value){
+        if(value&&menu!=null)menu.dismiss();
         mini=value;handler.removeCallbacks(hide);controls.setVisibility(value?View.GONE:View.VISIBLE);miniBar.setVisibility(value?View.VISIBLE:View.GONE);controlsVisible=!value;
         FrameLayout.LayoutParams p=value?new FrameLayout.LayoutParams(g.u(416),g.u(282)):new FrameLayout.LayoutParams(-1,-1);
         if(value){p.gravity=Gravity.BOTTOM|Gravity.RIGHT;p.rightMargin=g.u(30);p.bottomMargin=g.u(40);}
@@ -175,9 +178,9 @@ public final class PlayerPanel {
     }
 
     private void moreMenu(){
-        show(GlassDialog.choices(g,"Player options","",new String[]{"Mini player","Sleep timer"},-1,index->{
+        showMenu("Player options","",new String[]{"Mini player","Sleep timer"},-1,index->{
             if(index==0)activity.miniPlayer();else sleepMenu();
-        }).compact());
+        });
     }
 
     private TextView resolutionBadge(float size,String tag){
@@ -189,7 +192,12 @@ public final class PlayerPanel {
         String detail=known?size.width+" × "+size.height+" · Current video resolution":"Video resolution unavailable";
         for(TextView badge:new TextView[]{qualityLabel,miniQuality}){if(!label.contentEquals(badge.getText()))badge.setText(label);badge.setContentDescription(detail);}
     }
-    private void prepare(long position){
+    private void prepare(long position){prepare(position,true);}
+    private void reloadSelection(){
+        boolean play=player==null||player.getPlayerError()!=null||player.getPlayWhenReady();
+        prepare(player==null?0:player.getCurrentPosition(),play);
+    }
+    private void prepare(long position,boolean play){
         if(isFinishing())return;int token=++serial;changingSource=true;handler.removeCallbacks(hide);
         if(player!=null){video.setPlayer(null);player.release();player=null;}
         updateResolution(VideoSize.UNKNOWN);
@@ -205,7 +213,7 @@ public final class PlayerPanel {
             @Override public void onPlaybackStateChanged(int state){if(token!=serial)return;
                 if(state==Player.STATE_READY){started=true;changingSource=false;status.setVisibility(View.GONE);handler.removeCallbacks(watchdog);}
                 else if(state==Player.STATE_BUFFERING){status.setText("Finding the perfect frame…");status.setVisibility(View.VISIBLE);handler.removeCallbacks(watchdog);handler.postDelayed(watchdog,25000);}
-                else if(state==Player.STATE_ENDED){updateResolution(VideoSize.UNKNOWN);sync(true);if(liveType(request.title.type)){finish();return;}if(stopAtEnd){finish();return;}if(app.settings.getBoolean("autoplay",true)&&nextVideo()!=null)nextEpisode(true);else{showControls(true);status.setText("That’s a wrap.");status.setVisibility(View.VISIBLE);}}
+                else if(state==Player.STATE_ENDED){if(menu!=null)menu.dismiss();updateResolution(VideoSize.UNKNOWN);sync(true);if(liveType(request.title.type)){finish();return;}if(stopAtEnd){finish();return;}if(app.settings.getBoolean("autoplay",true)&&nextVideo()!=null)nextEpisode(true);else{showControls(true);status.setText("That’s a wrap.");status.setVisibility(View.VISIBLE);}}
             }
             @Override public void onVideoSizeChanged(VideoSize size){if(token==serial&&!isFinishing())updateResolution(size);}
             @Override public void onTracksChanged(Tracks tracks){if(token==serial&&!isFinishing()&&!tracks.isTypeSelected(C.TRACK_TYPE_VIDEO))updateResolution(VideoSize.UNKNOWN);}
@@ -226,10 +234,12 @@ public final class PlayerPanel {
             MediaSource subtitle=new SingleSampleMediaSource.Factory(subtitles).createMediaSource(item.build().localConfiguration.subtitleConfigurations.get(0),C.TIME_UNSET);
             media=new MergingMediaSource(media,subtitle);
         }
-        player.setMediaSource(media);player.seekTo(Math.max(0,position));player.prepare();player.play();lastSample=0;lastPosition=position;
+        player.setMediaSource(media);player.seekTo(Math.max(0,position));player.prepare();player.setPlayWhenReady(play);lastSample=0;lastPosition=position;
     }
     private void failover(){
-        if(isFinishing()||dialogOpen)return;long position=player==null?0:player.getCurrentPosition();
+        if(isFinishing()||(dialogOpen&&menu==null))return;
+        if(menu!=null)menu.dismiss();
+        long position=player==null?0:player.getCurrentPosition();
         updateResolution(VideoSize.UNKNOWN);
         if(sourceIndex+1<request.streams.size()){sourceIndex++;g.notice("Trying the next source…");prepare(position);return;}
         if(player!=null)player.pause();status.setVisibility(View.GONE);showControls(true);
@@ -238,19 +248,25 @@ public final class PlayerPanel {
     }
     private void sourceMenu(){
         List<GlassDialog.Choice> choices=new ArrayList<>();
-        for(Stream stream:request.streams)choices.add(new GlassDialog.Choice(stream.name,stream.provider+" · "+stream.description));
-        show(GlassDialog.choices(g,"Choose a source",request.title.name,choices,sourceIndex,index->{
-            long position=player==null?0:player.getCurrentPosition();sourceIndex=index;prepare(position);delayHide();
-        }));
+        for(Stream stream:request.streams){
+            String detail=stream.description.isEmpty()?stream.provider:stream.provider+" · "+stream.description;
+            choices.add(new GlassDialog.Choice(stream.name,detail));
+        }
+        showMenu("Choose a source",request.title.name,choices,sourceIndex,index->{
+            if(index==sourceIndex&&player!=null&&player.getPlayerError()==null
+                    &&player.getPlaybackState()==Player.STATE_READY)return;
+            sourceIndex=index;
+            reloadSelection();
+        });
     }
     private void playbackMenu() {
         if(liveType(request.title.type)) {
             pictureMenu();
             return;
         }
-        show(GlassDialog.choices(g,"Playback","",new String[]{"Playback speed","Picture size"},-1,index->{
+        showMenu("Playback","",new String[]{"Playback speed","Picture size"},-1,index->{
             if(index==0) speedMenu(); else pictureMenu();
-        }));
+        });
     }
 
     private int speedChoice() {
@@ -265,11 +281,11 @@ public final class PlayerPanel {
     }
 
     private void speedMenu() {
-        show(GlassDialog.choices(g,"Playback speed","Luma remembers this speed for movies and episodes.",
+        showMenu("Playback speed","Luma remembers this speed for movies and episodes.",
                 SPEED_LABELS,speedChoice(),index->{
                     app.settings.edit().putInt("playbackSpeed",index).apply();
                     applyPlaybackSpeed();
-                }));
+                });
     }
 
     private int pictureChoice() {
@@ -286,23 +302,23 @@ public final class PlayerPanel {
                 new GlassDialog.Choice("Fit","Keep the whole picture at its original proportions."),
                 new GlassDialog.Choice("Zoom","Fill the screen and crop the edges if needed."),
                 new GlassDialog.Choice("Stretch","Fill the screen by changing the picture proportions."));
-        show(GlassDialog.choices(g,"Picture size","Applies to the full-screen player.",choices,
+        showMenu("Picture size","Applies to the full-screen player.",choices,
                 pictureChoice(),index->{
                     app.settings.edit().putInt("pictureSize",index).apply();
                     applyPictureMode();
-                }));
+                });
     }
 
     private void trackMenu(){
-        show(GlassDialog.choices(g,"Audio & subtitles","Choose the audio or subtitle track for this video.",new String[]{"Audio tracks","Embedded subtitles","Add-on subtitles"},-1,index->{
+        showMenu("Audio & subtitles","Choose a track for this video.",new String[]{"Audio tracks","Embedded subtitles","Add-on subtitles"},-1,index->{
             if(index==0)chooseTrack(C.TRACK_TYPE_AUDIO);else if(index==1)chooseTrack(C.TRACK_TYPE_TEXT);else chooseExternalSubtitle();
-        }));
+        });
     }
     private void chooseTrack(int type){
         if(player==null)return;
         List<GlassDialog.Choice> choices=new ArrayList<>();List<TrackSelectionOverride> overrides=new ArrayList<>();
         int selected=-1;boolean disabled=player.getTrackSelectionParameters().disabledTrackTypes.contains(type);
-        if(type==C.TRACK_TYPE_TEXT){choices.add(new GlassDialog.Choice("Off","Hide subtitles for this video."));overrides.add(null);if(disabled)selected=0;}
+        if(type==C.TRACK_TYPE_TEXT){choices.add(new GlassDialog.Choice("Off","Hide subtitles for this video."));overrides.add(null);if(disabled||!player.getCurrentTracks().isTypeSelected(type))selected=0;}
         for(Tracks.Group group:player.getCurrentTracks().getGroups())if(group.getType()==type)for(int n=0;n<group.length;n++){
             if(!group.isTrackSupported(n))continue;Format format=group.getTrackFormat(n);
             String language=format.language==null?"Unknown language":new Locale(format.language).getDisplayLanguage();
@@ -311,27 +327,31 @@ public final class PlayerPanel {
             overrides.add(new TrackSelectionOverride(group.getMediaTrackGroup(),n));
             if(!disabled&&group.isTrackSelected(n))selected=choices.size()-1;
         }
-        if(choices.isEmpty()){show(GlassDialog.message(g,"Audio tracks","No supported audio tracks are available from this source."));return;}
-        show(GlassDialog.choices(g,type==C.TRACK_TYPE_TEXT?"Embedded subtitles":"Audio tracks","Tracks included with your current source.",choices,selected,index->{
+        if(choices.isEmpty()){menuMessage("Audio tracks","No supported audio tracks are available from this source.");return;}
+        showMenu(type==C.TRACK_TYPE_TEXT?"Embedded subtitles":"Audio tracks","Tracks included with your current source.",choices,selected,index->{
             if(player==null)return;TrackSelectionParameters.Builder builder=player.getTrackSelectionParameters().buildUpon().clearOverridesOfType(type);
             TrackSelectionOverride override=overrides.get(index);builder.setTrackTypeDisabled(type,override==null);
             if(override!=null)builder.setOverrideForType(override);player.setTrackSelectionParameters(builder.build());
-        }));
+        });
     }
     private void loadSubtitles(){final String id=request.videoId;app.io.execute(()->{try{List<JSONObject> list=app.api.subtitles(app.addons,request.title.type,id);handler.post(()->{if(isFinishing()||!request.videoId.equals(id))return;addonSubtitles.clear();addonSubtitles.addAll(list);});}catch(Exception ignored){}});}
     private void chooseExternalSubtitle(){
-        if(addonSubtitles.isEmpty()){show(GlassDialog.message(g,"Add-on subtitles","No add-on subtitles found yet. Try embedded subtitles or check your Stremio subtitle add-ons."));return;}
+        if(addonSubtitles.isEmpty()){menuMessage("Add-on subtitles","No add-on subtitles found yet. Try embedded subtitles or check your Stremio subtitle add-ons.");return;}
         List<GlassDialog.Choice> choices=new ArrayList<>();List<JSONObject> subtitles=new ArrayList<>(addonSubtitles);
         choices.add(new GlassDialog.Choice("Use embedded subtitles","Switch back to the tracks included in this source."));int selected=externalSub.isEmpty()?0:-1;
         for(JSONObject sub:subtitles){String language=text(sub,"lang");choices.add(new GlassDialog.Choice(new Locale(language).getDisplayLanguage(),text(sub,"id")));if(externalSub.equals(text(sub,"url")))selected=choices.size()-1;}
-        show(GlassDialog.choices(g,"Add-on subtitles","Subtitles from your connected Stremio add-ons.",choices,selected,index->{
-            if(player==null)return;externalSub=index==0?"":text(subtitles.get(index-1),"url");long position=player.getCurrentPosition();prepare(position);
-        }));
+        showMenu("Add-on subtitles","Subtitles from your connected Stremio add-ons.",choices,selected,index->{
+            if(player==null)return;
+            String url=index==0?"":text(subtitles.get(index-1),"url");
+            if(url.equals(externalSub))return;
+            externalSub=url;
+            reloadSelection();
+        });
     }
     private void sleepMenu(){
-        show(GlassDialog.choices(g,"Sleep timer","Choose when playback should stop.",new String[]{"Off","After this episode","In 30 minutes","In 60 minutes"},sleepChoice,index->{
+        showMenu("Sleep timer","Choose when playback should stop.",new String[]{"Off","After this episode","In 30 minutes","In 60 minutes"},sleepChoice,index->{
             sleepChoice=index;sleepAt=index>=2?SystemClock.elapsedRealtime()+(index==2?1800000L:3600000L):0;stopAtEnd=index==1;g.notice(index==0?"Sleep timer off":"Sleep timer set");
-        }));
+        });
     }
     private Video nextVideo(){List<Video> videos=request.title.videos();for(int i=0;i<videos.size()-1;i++)if(videos.get(i).id.equals(request.videoId)){for(int j=i+1;j<videos.size();j++)if(!videos.get(j).isFuture())return videos.get(j);break;}return null;}
     private void nextEpisode(boolean automatic){Video next=nextVideo();if(next==null){g.notice("You’re all caught up");return;}
@@ -348,9 +368,42 @@ public final class PlayerPanel {
         if(!controlsVisible){if(code==KeyEvent.KEYCODE_DPAD_LEFT||code==KeyEvent.KEYCODE_DPAD_RIGHT){if(player!=null)player.seekTo(Math.max(0,player.getCurrentPosition()+(code==KeyEvent.KEYCODE_DPAD_LEFT?-10000:10000)));showControls(true);return true;}if(code==KeyEvent.KEYCODE_DPAD_CENTER||code==KeyEvent.KEYCODE_DPAD_UP||code==KeyEvent.KEYCODE_DPAD_DOWN||code==KeyEvent.KEYCODE_ENTER){showControls(true);return true;}}
         delayHide();return false;
     }
-    private void show(GlassDialog dialog){
+    private void menuMessage(String title,String message){
+        showMenu(title,message,Collections.emptyList(),-1,null);
+    }
+    private void showMenu(String title,String message,String[] labels,int selected,IntConsumer action){
+        List<GlassDialog.Choice> choices=new ArrayList<>();
+        for(String label:labels)choices.add(new GlassDialog.Choice(label));
+        showMenu(title,message,choices,selected,action);
+    }
+    private void showMenu(String title,String message,List<GlassDialog.Choice> choices,int selected,IntConsumer action){
+        if(isFinishing())return;
+        if(menu!=null&&menu.isShowing()){
+            menu.push(title,message,choices,selected,action);
+            return;
+        }
+        View opener=controls.findFocus();
+        menu=new PlayerMenuDialog(g);
+        menu.push(title,message,choices,selected,action);
+        // Retain D-pad focus without covering the video with the playback controls.
+        controls.setAlpha(0f);
+        show(menu,opener);
+    }
+    private void show(Dialog dialog){show(dialog,null);}
+    private void show(Dialog dialog,View opener){
         if(isFinishing())return;handler.removeCallbacks(hide);dialogs.add(dialog);dialogOpen=true;
-        dialog.setOnDismissListener(d->{dialogs.remove(dialog);dialogOpen=!dialogs.isEmpty();if(!isFinishing())delayHide();});dialog.show();
+        dialog.setOnDismissListener(d->{
+            dialogs.remove(dialog);
+            dialogOpen=!dialogs.isEmpty();
+            if(isFinishing())return;
+            if(dialog==menu){
+                menu=null;
+                controls.setAlpha(1f);
+                if(!mini&&controlsVisible&&opener!=null)opener.requestFocus();
+            }
+            delayHide();
+        });
+        dialog.show();
     }
     private void seekBy(long delta){if(player!=null)player.seekTo(Math.max(0,player.getCurrentPosition()+delta));}
     public void onBackPressed(){if(controlsVisible&&player!=null&&player.isPlaying())showControls(false);else finish();}

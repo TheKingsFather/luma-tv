@@ -1,11 +1,19 @@
 <resources>
+    <color name="luma_launch_background">#080E1B</color>
     <style name="AppTheme" parent="android:style/Theme.Material.NoActionBar">
-        <item name="android:fontFamily">sans</item>
+        <item name="android:fontFamily">@font/montserrat_medium</item>
         <item name="android:windowActionModeOverlay">true</item>
         <item name="android:windowNoTitle">true</item>
         <item name="android:windowFullscreen">true</item>
-        <item name="android:windowBackground">#080E1B</item>
+        <item name="android:windowBackground">@color/luma_launch_background</item>
         <item name="android:colorAccent">#BFF5E1</item>
         <item name="android:windowLightStatusBar">false</item>
+    </style>
+    <style name="AppLaunchTheme" parent="AppTheme">
+        <item name="android:windowBackground">@drawable/splash_legacy</item>
+    </style>
+    <style name="PlayerMenuAnimation">
+        <item name="android:windowEnterAnimation">@anim/player_menu_enter</item>
+        <item name="android:windowExitAnimation">@anim/player_menu_exit</item>
     </style>
 </resources>

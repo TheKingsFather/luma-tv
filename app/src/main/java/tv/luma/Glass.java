@@ -86,7 +86,9 @@ public final class Glass {
     public Glass(Activity a){activity=a;scale=Math.min(a.getResources().getDisplayMetrics().widthPixels/1280f,a.getResources().getDisplayMetrics().heightPixels/720f);}
     public int u(float n){return Math.round(n*scale);}
     public TextView text(String value,float size,int color,boolean bold){
-        TextView v=new TextView(activity);v.setText(value);v.setTextColor(color);v.setTextSize(TypedValue.COMPLEX_UNIT_PX,u(size));v.setTypeface(Typeface.create(bold?"sans-serif-medium":"sans-serif",bold?Typeface.BOLD:Typeface.NORMAL));v.setFontFeatureSettings("kern");v.setIncludeFontPadding(false);v.setLineSpacing(u(4),1);return v;
+        TextView v=new TextView(activity);v.setText(value);v.setTextColor(color);v.setTextSize(TypedValue.COMPLEX_UNIT_PX,u(size));
+        if(bold)v.setTypeface(activity.getResources().getFont(R.font.montserrat_bold));
+        v.setFontFeatureSettings("kern");v.setIncludeFontPadding(false);v.setLineSpacing(u(4),1);return v;
     }
     public FrameLayout root(){FrameLayout root=new FrameLayout(activity);root.setBackground(new Ambient());root.setClipChildren(true);return root;}
     public LinearLayout column(){LinearLayout l=new LinearLayout(activity);l.setOrientation(LinearLayout.VERTICAL);l.setClipChildren(false);l.setClipToPadding(false);return l;}
@@ -152,8 +154,12 @@ public final class Glass {
     private static void fetch(ImageView view,String url,int width,boolean poster,Object request){
         if(url==null||url.isEmpty())return;
         ArtworkLoader.load(view.getContext(),url,width,poster,bitmap->{
-            if(request==view.getTag())view.setImageBitmap(bitmap);
+            if(bitmap!=null&&request==view.getTag())view.setImageBitmap(bitmap);
         });
+    }
+
+    static void prefetchPoster(ImageView image){
+        ((RemoteImage)image).requestArtwork();
     }
 
     private static final class RemoteImage extends ImageView {
@@ -191,14 +197,16 @@ public final class Glass {
             return top<visible.bottom&&top+getHeight()>visible.top
                     &&left<visible.right&&left+getWidth()>visible.left;
         }
+        private void requestArtwork(){
+            if(requested||url.isEmpty())return;
+            requested=true;
+            unwatch();
+            fetch(this,url,width,poster,getTag());
+        }
         private void watch(){
-            if(!isAttachedToWindow()||watcher!=null||url.isEmpty()||requested)return;
+            if(row instanceof PosterRow||!isAttachedToWindow()||watcher!=null||url.isEmpty()||requested)return;
             watcher=()->{
-                if(shouldFetch()){
-                    requested=true;
-                    unwatch();
-                    fetch(this,url,width,poster,getTag());
-                }
+                if(shouldFetch())requestArtwork();
                 return true;
             };
             getViewTreeObserver().addOnPreDrawListener(watcher);

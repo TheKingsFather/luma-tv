@@ -47,7 +47,7 @@ public class PosterExitUiTest {
     }
     private PosterCard card(String name,String type,int color)throws Exception{
         Models.Title title=new Models.Title(new JSONObject().put("id",name).put("name",name).put("type",type));
-        PosterCard card=new PosterCard(g,title,null,()->{});
+        PosterCard card=new PosterCard(g,title,null,selected->{});
         Bitmap art=Bitmap.createBitmap(640,360,Bitmap.Config.ARGB_8888);
         Canvas canvas=new Canvas(art);canvas.drawColor(color);
         Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG);

@@ -104,6 +104,10 @@ public final class StremioClient {
         if(failure!=null)throw failure;
         return title;
     }
+    String imdbMovieRating(String id) throws Exception {
+        JSONObject meta=transport.read(CINEMETA+"/meta/movie/"+path(id)+".json",null).optJSONObject("meta");
+        return meta==null?"":imdbRating(meta);
+    }
     public StreamResult streams(List<Addon> addons,Title title,String videoId,JSONArray embedded) throws Exception {
         List<Callable<List<JSONObject>>> calls=new ArrayList<>();List<String> names=new ArrayList<>();
         if(embedded!=null&&embedded.length()>0){calls.add(()->objects(embedded));names.add("Included source");}

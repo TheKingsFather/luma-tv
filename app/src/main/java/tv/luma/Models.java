@@ -2,16 +2,23 @@ package tv.luma;
 
 import org.json.*;
 import java.util.*;
+import java.util.regex.Pattern;
 
 /** Protocol records are independent of Android so the wire contracts can be tested. */
 public final class Models {
     private Models() {}
     public static final Set<String> LIVE_TYPES=Collections.unmodifiableSet(new HashSet<>(Arrays.asList("tv","channel","channels","live","iptv","sport","sports","event","events")));
     private static final Set<String> REPLAYS=new HashSet<>(Arrays.asList("replay","replays","highlights","highlight","catchup","vod","archive","archives"));
+    private static final Pattern IMDB_RATING=Pattern.compile("(?:[1-9](?:\\.\\d)?|10(?:\\.0)?)");
+    private static final Pattern IMDB_ID=Pattern.compile("tt[0-9]+");
     public static boolean liveType(String type){return LIVE_TYPES.contains(type.toLowerCase(Locale.ROOT));}
     public static String text(JSONObject o, String key) {
         String value = o.optString(key, "");
         return "null".equals(value) ? "" : value;
+    }
+    static String imdbRating(JSONObject metadata){
+        String value=text(metadata,"imdbRating").trim();
+        return IMDB_RATING.matcher(value).matches()?value:"";
     }
     public static List<JSONObject> objects(JSONArray a) {
         List<JSONObject> out = new ArrayList<>();
@@ -80,6 +87,12 @@ public final class Models {
             if(!landscape.isEmpty())return landscape;
             if("landscape".equals(posterShape())&&!poster.isEmpty())return poster;
             return background.isEmpty()?poster:background;
+        }
+        String imdbMovieId(){
+            if(!"movie".equals(type))return "";
+            if(IMDB_ID.matcher(id).matches())return id;
+            String imdbId=text(json,"imdb_id");
+            return IMDB_ID.matcher(imdbId).matches()?imdbId:"";
         }
         public List<Video> videos(){List<Video> out=new ArrayList<>();for(JSONObject v:objects(json.optJSONArray("videos")))out.add(new Video(v));out.sort(Comparator.comparingInt((Video v)->v.season).thenComparingInt(v->v.episode));return out;}
     }

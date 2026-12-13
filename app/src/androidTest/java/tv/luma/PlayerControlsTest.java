@@ -55,14 +55,13 @@ public class PlayerControlsTest {
     private Object panel(){return field(activity,"playerPanel");}
     private ExoPlayer engine(){return (ExoPlayer)field(panel(),"player");}
     private View controls(){return (View)field(panel(),"controls");}
-    private View top(){return (View)field(panel(),"top");}
     private void key(int code){i.sendKeyDownUpSync(code);i.waitForIdleSync();}
     private void waitFor(BooleanSupplier condition,long timeout,String message)throws Exception{
         long end=System.currentTimeMillis()+timeout;AtomicBoolean done=new AtomicBoolean();
         while(System.currentTimeMillis()<end){i.runOnMainSync(()->done.set(condition.getAsBoolean()));if(done.get())return;Thread.sleep(60);}fail(message);
     }
     private void waitForHidden()throws Exception{
-        waitFor(()->controls().getVisibility()==View.INVISIBLE&&top().getVisibility()==View.INVISIBLE,8500,"Playback controls did not hide without moving focus");
+        waitFor(()->controls().getVisibility()==View.INVISIBLE,8500,"Playback controls did not hide without moving focus");
         onMain(()->{assertFalse(controls().hasFocus());assertTrue(engine().isPlaying());});
     }
     @Test public void channelPlaybackHidesControlsWithoutRemoteInput()throws Exception{
@@ -77,9 +76,9 @@ public class PlayerControlsTest {
         key(KeyEvent.KEYCODE_DPAD_CENTER);waitFor(()->engine().isPlaying(),2000,"Remote OK did not resume");waitForHidden();
     }
     @Test public void anOpenPlayerMenuPreventsFadingUntilItCloses()throws Exception{
-        onMain(()->{find(controls(),"Sleep").performClick();engine().pause();engine().play();});
+        onMain(()->{find(controls(),"More").performClick();engine().pause();engine().play();});
         Thread.sleep(6600);
-        onMain(()->{assertEquals(View.VISIBLE,controls().getVisibility());List<?> dialogs=(List<?>)field(panel(),"dialogs");Dialog dialog=(Dialog)dialogs.get(dialogs.size()-1);assertTrue(dialog.isShowing());dialog.dismiss();});
+        onMain(()->{assertEquals(0f,controls().getAlpha(),0f);List<?> dialogs=(List<?>)field(panel(),"dialogs");Dialog dialog=(Dialog)dialogs.get(dialogs.size()-1);assertTrue(dialog.isShowing());dialog.dismiss();});
         waitForHidden();
     }
     private static View find(View view,String text){if(view instanceof TextView&&text.contentEquals(((TextView)view).getText()))return view;if(view instanceof ViewGroup){ViewGroup group=(ViewGroup)view;for(int n=0;n<group.getChildCount();n++){View match=find(group.getChildAt(n),text);if(match!=null)return match;}}return null;}
