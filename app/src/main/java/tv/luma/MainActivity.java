@@ -12,8 +12,10 @@ import android.widget.*;
 import com.google.zxing.*;
 import com.google.zxing.common.BitMatrix;
 import org.json.*;
+import java.nio.charset.StandardCharsets;
 import java.util.*;
 import java.util.concurrent.Callable;
+import java.util.concurrent.Executor;
 import java.util.function.Consumer;
 import static tv.luma.Models.*;
 
@@ -26,11 +28,43 @@ public final class MainActivity extends Activity {
     private TextView returnToPlayer;
     private final Map<String,BrowsePage> browsePages=new LinkedHashMap<>();
     private BrowsePage listing;
+    private static final long LIVE_CACHE_MS=120_000L;
+    private static final long LIVE_REFRESH_MS=300_000L;
+    private long nextLiveRefresh;
+    private boolean liveRefreshing;
+    private final android.util.LruCache<String,LiveCatalogPage> liveCache=new android.util.LruCache<>(24);
+    private static final class LiveCatalogPage {
+        final long loadedAt=SystemClock.elapsedRealtime();
+        final List<Title> titles;
+        LiveCatalogPage(List<Title> titles){this.titles=titles;}
+    }
     private static final class BrowsePage {
         String key,page;FrameLayout root;LinearLayout rows;View focus,navFocus;
         TextView heroTitle,heroSubtitle,heroDescription;ImageView heroArt;Title hero;
-        Catalog catalog;boolean valid=true,loading;
+        Catalog catalog;volatile boolean valid=true;
+        boolean loading;
+        LinearLayout liveStatus;
+        final Map<String,CatalogRow> catalogRows=new LinkedHashMap<>();
+        View reorderButton;
+        Runnable heroArtwork;
     }
+    private static final class CatalogRow {
+        final Catalog catalog;
+        final LinearLayout view;
+        final String orderId,name,provider;
+        CatalogRow(Catalog catalog,LinearLayout view){
+            this(catalog,view,UUID.nameUUIDFromBytes(catalogKey(catalog).getBytes(StandardCharsets.UTF_8)).toString(),
+                    catalog.name,catalog.addon.name);
+        }
+        CatalogRow(Catalog catalog,LinearLayout view,String orderId,String name,String provider){
+            this.catalog=catalog;
+            this.view=view;
+            this.orderId=orderId;
+            this.name=name;
+            this.provider=provider;
+        }
+    }
+
     private final Handler main=new Handler(Looper.getMainLooper());
     private int screen=0,searchSerial=0,pairGeneration=0,sourceRequest=0;
     private String page="Home",pairCode="";
@@ -44,7 +78,6 @@ public final class MainActivity extends Activity {
     private LinearLayout rows;
     private Catalog selectedCatalog;
     private int catalogOffset=0;
-    private final Map<String,List<Title>> rowCache=new LinkedHashMap<>();
     private String detailVideo="";
     private String homeTab="Home",detailOrigin="Home",lastQuery="";
     private int selectedSeason=-1;
@@ -52,7 +85,7 @@ public final class MainActivity extends Activity {
     private final List<Dialog> browseDialogs=new ArrayList<>();
 
 
-    @Override public void onCreate(Bundle state){super.onCreate(state);app=(LumaApp)getApplication();g=new Glass(this);shell=g.root();browser=new FrameLayout(this);shell.addView(browser,new FrameLayout.LayoutParams(-1,-1));returnToPlayer=g.button("Return to player",false,this::restorePlayer);g.at(shell,returnToPlayer,192,48,220,30);returnToPlayer.setVisibility(View.GONE);setContentView(shell);Glass.fullscreen(this);PlayerActivity.Request pending=getIntent().getBooleanExtra("playPending",false)?app.playback:null;if(app.connected()||app.guest||pending!=null)showHome("Home");else showPairing();if(pending!=null)play(pending.title,pending.videoId,pending.streams,pending.index);}
+    @Override public void onCreate(Bundle state){super.onCreate(state);app=(LumaApp)getApplication();g=new Glass(this);g.setTheme(Glass.Theme.fromPreference(app.settings.getString("theme","")),null);shell=g.root();browser=new FrameLayout(this);shell.addView(browser,new FrameLayout.LayoutParams(-1,-1));returnToPlayer=g.button("Return to player",false,this::restorePlayer);g.at(shell,returnToPlayer,192,48,220,30);returnToPlayer.setVisibility(View.GONE);setContentView(shell);Glass.fullscreen(this);PlayerActivity.Request pending=getIntent().getBooleanExtra("playPending",false)?app.playback:null;if(app.connected()||app.guest||pending!=null)showHome("Home");else showPairing();if(pending!=null)play(pending.title,pending.videoId,pending.streams,pending.index);}
     @Override protected void onNewIntent(Intent intent){super.onNewIntent(intent);setIntent(intent);if(intent.getBooleanExtra("playPending",false)&&app.playback!=null){PlayerActivity.Request p=app.playback;play(p.title,p.videoId,p.streams,p.index);}}
     @Override protected void onStart(){super.onStart();active=true;if(pairing&&pairPoll!=null)main.post(pairPoll);}
     @Override protected void onResume(){super.onResume();Glass.fullscreen(this);if(playerPanel!=null)playerPanel.onResume();}
@@ -78,8 +111,21 @@ public final class MainActivity extends Activity {
     }
     private void backToBrowse(){if(!restoreListing(listing))showHome(homeTab);}
     private <T> void browseTask(BrowsePage p,Callable<T> call,Consumer<T> success,Consumer<Exception> failure){
-        app.io.execute(()->{try{T result=call.call();main.post(()->{if(!isDestroyed()&&p.valid)success.accept(result);});}catch(Exception e){main.post(()->{if(!isDestroyed()&&p.valid)failure.accept(e);});}});
+        browseTask(p,app.io,call,success,failure);
     }
+    private <T> void browseTask(BrowsePage p,Executor worker,Callable<T> call,Consumer<T> success,Consumer<Exception> failure){
+        worker.execute(()->{
+            if(!p.valid)return;
+            try{
+                T result=call.call();
+                main.post(()->{if(!isDestroyed()&&p.valid)success.accept(result);});
+            }catch(Exception e){
+                main.post(()->{if(!isDestroyed()&&p.valid)failure.accept(e);});
+            }
+        });
+    }
+    Glass glass(){return g;}
+
     void play(Title title,String id,List<Stream> streams,int index){
         if(playerPanel!=null){playerPanel.release();shell.removeView(playerPanel.view());}
         playerPanel=new PlayerPanel(this,title,id,streams,index);shell.addView(playerPanel.view(),new FrameLayout.LayoutParams(-1,-1));browser.setVisibility(View.INVISIBLE);returnToPlayer.setVisibility(View.GONE);
@@ -96,7 +142,7 @@ public final class MainActivity extends Activity {
     private void footer(String label){TextView hint=g.text(label,12,Glass.MUTED,false);g.at(root,hint,1100,20,56,684);}
 
     private void showPairing(){
-        if(playerPanel!=null)stopPlayer();invalidateBrowse();newScreen();page="Connect";pairing=true;connecting=false;brand();
+        if(playerPanel!=null)stopPlayer();clearLiveCache();invalidateBrowse();newScreen();page="Connect";pairing=true;connecting=false;brand();
         TextView top=g.text("YOUR STREMIO, REIMAGINED",11,Glass.MUTED,true);top.setLetterSpacing(.15f);top.setGravity(Gravity.RIGHT);g.at(root,top,340,24,884,44);
         TextView eyebrow=g.text("A LITTLE GLASS. A LOT OF CINEMA.",11,Glass.MINT,true);eyebrow.setLetterSpacing(.16f);g.at(root,eyebrow,650,28,80,179);
         TextView headline=g.text("Everything you love.\nIn a new light.",59,Glass.WHITE,true);headline.setLineSpacing(g.u(2),1);headline.setLetterSpacing(-.035f);g.at(root,headline,720,160,76,220);
@@ -153,21 +199,21 @@ public final class MainActivity extends Activity {
     }
     private FrameLayout headerControl(String label,String icon,boolean selected,Runnable action){
         FrameLayout control=new FrameLayout(this);g.focus(control,24,null);control.setBackground(null);control.setContentDescription(label);control.setOnClickListener(v->action.run());
-        TextView text=icon==null?g.text(label,18,selected?Glass.MINT:Glass.MUTED,false):null;
+        TextView text=icon==null?g.text(label,18,selected?g.accent():Glass.MUTED,false):null;
         if(text!=null){text.setGravity(Gravity.CENTER);text.setSingleLine(true);control.addView(text,new FrameLayout.LayoutParams(-1,g.u(36)));}
         else{View glyph=g.icon(icon,Glass.WHITE,22);FrameLayout.LayoutParams p=new FrameLayout.LayoutParams(g.u(22),g.u(22),Gravity.CENTER);control.addView(glyph,p);}
-        if(selected){View dot=new View(this);dot.setBackground(rounded(Glass.MINT,2));FrameLayout.LayoutParams p=new FrameLayout.LayoutParams(g.u(4),g.u(4),Gravity.BOTTOM|Gravity.CENTER_HORIZONTAL);p.bottomMargin=g.u(4);control.addView(dot,p);}
-        control.setOnFocusChangeListener((v,focused)->{v.setBackground(focused?g.panel(24,true):null);v.setElevation(focused?g.u(8):0);if(text!=null)text.setTextColor(selected?Glass.MINT:focused?Glass.WHITE:Glass.MUTED);});
+        if(selected){View dot=new View(this);dot.setBackground(rounded(g.accent(),2));FrameLayout.LayoutParams p=new FrameLayout.LayoutParams(g.u(4),g.u(4),Gravity.BOTTOM|Gravity.CENTER_HORIZONTAL);p.bottomMargin=g.u(4);control.addView(dot,p);}
+        control.setOnFocusChangeListener((v,focused)->{v.setBackground(focused?g.panel(24,true):null);v.setElevation(focused?g.u(8):0);if(text!=null)text.setTextColor(selected?g.accent():focused?Glass.WHITE:Glass.MUTED);});
         return control;
     }
     private void showHome(String selected){
         if(!selected.equals(homeTab))invalidateBrowse();
         if(restoreListing(browsePages.get("home:"+selected)))return;
-        newScreen();page=selected;homeTab=selected;detail=null;header(selected);rowCache.clear();
+        newScreen();page=selected;homeTab=selected;detail=null;header(selected);
         heroArt=g.image("",900);heroArt.setAlpha(.65f);g.at(root,heroArt,1280,600,0,86);root.removeView(heroArt);root.addView(heroArt,0,new FrameLayout.LayoutParams(-1,g.u(660)));
-        View scrim=new View(this);scrim.setBackground(new GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT,new int[]{0xff0a1725,0xee0b1828,0x50091423}));root.addView(scrim,1,new FrameLayout.LayoutParams(-1,g.u(660)));
-        View bottomFade=new View(this);bottomFade.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,new int[]{0x00101d2d,0xff0a1420}));FrameLayout.LayoutParams fade=new FrameLayout.LayoutParams(-1,g.u(400));fade.topMargin=g.u(310);root.addView(bottomFade,2,fade);
-        TextView eyebrow=g.text("YOUR NEXT GREAT WATCH",11,Glass.MINT,true);eyebrow.setLetterSpacing(.14f);g.at(root,eyebrow,650,24,56,134);
+        View scrim=new View(this);scrim.setBackground(g.heroShade(false));root.addView(scrim,1,new FrameLayout.LayoutParams(-1,g.u(660)));
+        View bottomFade=new View(this);bottomFade.setBackground(g.heroShade(true));FrameLayout.LayoutParams fade=new FrameLayout.LayoutParams(-1,g.u(400));fade.topMargin=g.u(310);root.addView(bottomFade,2,fade);
+        TextView eyebrow=g.text("YOUR NEXT GREAT WATCH",11,g.accent(),true);eyebrow.setLetterSpacing(.14f);g.at(root,eyebrow,650,24,56,134);
         heroTitle=g.text("A world worth\ngetting lost in.",45,Glass.WHITE,true);heroTitle.setLetterSpacing(-.025f);heroTitle.setMaxLines(2);heroTitle.setEllipsize(TextUtils.TruncateAt.END);g.at(root,heroTitle,650,117,52,172);
         heroSubtitle=g.text(app.connected()?"Connected to "+app.accountName:"Explore cinema · Connect to make it yours",13,Glass.MINT,false);g.at(root,heroSubtitle,680,24,56,298);
         heroDescription=g.text("Your films, series and favourites, together in a different light.",14,Glass.MUTED,false);heroDescription.setMaxLines(2);heroDescription.setEllipsize(TextUtils.TruncateAt.END);g.at(root,heroDescription,650,48,56,331);
@@ -175,41 +221,281 @@ public final class MainActivity extends Activity {
         footer("↑ ↓  Browse rows     ← →  Explore     OK  Open title                                   "+(app.connected()?"STREMIO CONNECTED":"PREVIEW · Connect in Settings"));
         if(navFocus!=null)navFocus.requestFocus();
         final BrowsePage p=rememberListing("home:"+selected);
+        if(!"Library".equals(selected)){
+            TextView reorder=g.button("Reorder rows",false,()->showRowOrder(p,null));
+            reorder.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX,g.u(14));
+            reorder.setPadding(0,0,0,0);
+            reorder.setVisibility(View.INVISIBLE);
+            g.at(root,reorder,154,42,958,35);
+            p.reorderButton=reorder;
+        }
         if("Library".equals(selected)){
             if(!app.connected()){empty(rows,"Your library lives here","Scan to connect Stremio and bring your saved titles to Luma.","Connect Stremio",this::showPairing);return;}
             List<Title> saved=app.libraryTitles(false);if(saved.isEmpty())empty(rows,"Make room for your favourites","Save a title to your library and find it here.","Refresh library",()->refreshHome(selected));else addTitleRow(rows,"Your library",saved,null);
             browseTask(p,()->{app.refresh();return app.libraryTitles(false);},items->{p.rows.removeAllViews();if(items.isEmpty())empty(p.rows,"Your library is ready","Save a film or series from its title page.","Explore movies",()->showHome("Movies"));else addTitleRow(p.rows,"Your library",items,null,p);},e->toast("Showing saved library. "+StremioClient.readable(e)));return;
         }
-        List<Title> continuing=app.libraryTitles(true);if("Home".equals(selected)&&!continuing.isEmpty())addTitleRow(rows,"Continue watching",continuing,null);
-        TextView loading=g.text("Finding something good…",18,Glass.MUTED,false);rows.addView(loading);g.spacer(rows,15);
-        if("Live".equals(selected)||app.addons.isEmpty())browseTask(p,()->{if("Live".equals(selected))app.refreshAddons();else app.refresh();return true;},v->{p.rows.removeView(loading);loadCatalogRows(selected,p);},e->{p.rows.removeView(loading);if(!app.addons.isEmpty()){loadCatalogRows(selected,p);if(root==p.root)toast("Using saved add-ons. Refresh in Settings to retry.");}else empty(p.rows,"Your cinema couldn’t load",StremioClient.readable(e),"Try again",()->refreshHome(selected));});
-        else {p.rows.removeView(loading);loadCatalogRows(selected,p);}
+        List<Title> continuing=app.libraryTitles(true);
+        if("Home".equals(selected)&&!continuing.isEmpty()){
+            LinearLayout section=g.column();
+            p.rows.addView(section);
+            p.catalogRows.put("continue-watching",new CatalogRow(null,section,"continue-watching","Continue watching",""));
+            addTitleRow(section,"Continue watching",continuing,null,p);
+        }
+        if("Live".equals(selected)){showLive(p);return;}
+        if(!app.addons.isEmpty()){loadCatalogRows(selected,p);return;}
+        TextView loading=g.text("Finding something good…",18,Glass.MUTED,false);rows.addView(loading);
+        browseTask(p,()->{app.refresh();return true;},v->{p.rows.removeView(loading);loadCatalogRows(selected,p);},
+                e->{p.rows.removeView(loading);if(!app.addons.isEmpty())loadCatalogRows(selected,p);
+                else empty(p.rows,"Your cinema couldn’t load",StremioClient.readable(e),"Try again",()->refreshHome(selected));});
     }
-    private void refreshHome(String selected){task(()->{app.refresh();return true;},v->{invalidateBrowse();showHome(selected);},e->toast(StremioClient.readable(e)));}
+
+    private void clearLiveCache(){
+        liveCache.evictAll();
+        nextLiveRefresh=0;
+    }
+
+    private void refreshHome(String selected){
+        task(()->{app.refresh();return true;},v->{
+            liveCache.evictAll();
+            nextLiveRefresh=SystemClock.elapsedRealtime()+LIVE_REFRESH_MS;
+            invalidateBrowse();showHome(selected);
+        },e->toast(StremioClient.readable(e)));
+    }
+
+    private void showLive(BrowsePage p){
+        p.liveStatus=g.column();
+        p.rows.addView(p.liveStatus);
+        boolean refresh=app.connected()||app.addons.isEmpty();
+        long now=SystemClock.elapsedRealtime();
+        boolean startRefresh=refresh&&!liveRefreshing&&now>=nextLiveRefresh;
+        syncLiveRows(p,startRefresh||liveRefreshing);
+        if(!startRefresh)return;
+
+        liveRefreshing=true;
+        nextLiveRefresh=now+LIVE_REFRESH_MS;
+        String session=app.authKey;
+        app.io.execute(()->{
+            Exception error=null;
+            try{app.refreshAddons();}catch(Exception failure){error=failure;}
+            Exception result=error;
+            main.post(()->{
+                liveRefreshing=false;
+                if(isDestroyed()||!session.equals(app.authKey))return;
+                if(result!=null)nextLiveRefresh=0;
+                BrowsePage live=browsePages.get("home:Live");
+                if(live==null||!live.valid)return;
+                syncLiveRows(live,false);
+                if(result!=null&&live.catalogRows.isEmpty()){
+                    live.liveStatus.removeAllViews();
+                    empty(live.liveStatus,"Live couldn’t load",StremioClient.readable(result),"Try again",()->refreshHome("Live"));
+                }
+            });
+        });
+    }
+
+    private void syncLiveRows(BrowsePage p,boolean refreshing){
+        Map<String,Catalog> catalogs=new LinkedHashMap<>();
+        for(Catalog catalog:app.api.catalogs(app.addons)){
+            if(catalog.matches("Live"))catalogs.putIfAbsent(catalogKey(catalog),catalog);
+        }
+        p.catalogRows.entrySet().removeIf(entry->{
+            if(catalogs.containsKey(entry.getKey()))return false;
+            p.rows.removeView(entry.getValue().view);
+            liveCache.remove(entry.getKey());
+            return true;
+        });
+        Set<CatalogRow> added=new HashSet<>();
+        catalogs.forEach((key,catalog)->{
+            if(!p.catalogRows.containsKey(key))added.add(addCatalogSection(p,catalog));
+        });
+        applyCatalogOrder(p);
+        for(CatalogRow row:orderedRows(p)){
+            if(added.contains(row))loadCatalogRow(p.page,p,row.catalog,row.view);
+        }
+
+        p.liveStatus.removeAllViews();
+        if(!catalogs.isEmpty())return;
+        if(refreshing){
+            p.liveStatus.addView(g.text("Finding live channels…",18,Glass.MUTED,false));
+            return;
+        }
+        empty(p.liveStatus,"Bring your channels along","Enable a live catalog in Stremio, then refresh Luma.",
+                "Refresh add-ons",()->refreshHome("Live"));
+    }
+
+    private static String catalogKey(Catalog catalog){
+        return StremioClient.resourceUrl(catalog.addon,"catalog",catalog.type,catalog.id,"");
+    }
+
     private void loadCatalogRows(String selected,BrowsePage p){
-        List<Catalog> choices=new ArrayList<>();for(Catalog c:app.api.catalogs(app.addons))if(c.matches(selected))choices.add(c);
-        if("Live".equals(selected))for(Addon a:app.addons){boolean live=false;JSONArray types=a.manifest.optJSONArray("types");if(types!=null)for(int i=0;i<types.length();i++)if(liveType(types.optString(i)))live=true;
-            if(live&&objects(a.manifest.optJSONArray("catalogs")).isEmpty()){p.rows.addView(g.text(a.name+" · No catalogs enabled. Configure this provider in Stremio, then refresh.",14,Glass.MUTED,false));g.spacer(p.rows,18);}}
-        if(choices.isEmpty()){empty(p.rows,"Live".equals(selected)?"Bring your channels along":"No catalogs here yet","Add a compatible catalog in Stremio, then refresh Luma.","Refresh add-ons",()->refreshHome(selected));return;}
-        int count=0;for(Catalog c:choices){if(!"Live".equals(selected)&&count++>=12)break;LinearLayout section=g.column();p.rows.addView(section);TextView label=g.text(c.name+"  ·  "+c.addon.name,13,Glass.MUTED,false);section.addView(label);g.spacer(section,18);
-            loadCatalogRow(selected,p,c,section);}
+        int count=0;
+        for(Catalog catalog:app.api.catalogs(app.addons)){
+            if(!catalog.matches(selected))continue;
+            addCatalogSection(p,catalog);
+            if(++count==12)break;
+        }
+        applyCatalogOrder(p);
+        for(CatalogRow row:orderedRows(p)){
+            if(row.catalog!=null)loadCatalogRow(p.page,p,row.catalog,row.view);
+        }
+        if(count==0)empty(p.rows,"No catalogs here yet","Add a compatible catalog in Stremio, then refresh Luma.",
+                "Refresh add-ons",()->refreshHome(selected));
     }
-    private void loadCatalogRow(String selected,BrowsePage p,Catalog c,LinearLayout section){
-        browseTask(p,()->app.api.catalog(c,"",0),items->{section.removeAllViews();if(items.isEmpty()){section.addView(g.text(c.name+" · Nothing here yet",14,Glass.MUTED,false));g.spacer(section,20);}else{addTitleRow(section,c.name+("Home".equals(selected)?" · "+("series".equals(c.type)?"Series":"movie".equals(c.type)?"Movies":c.type):""),items,()->showCatalog(c),p);if(p.hero==null)updateHero(p,items.get(0));}},e->{section.removeAllViews();section.addView(g.button(c.name+" · Retry",false,()->loadCatalogRow(selected,p,c,section)));g.spacer(section,15);});
+
+    private CatalogRow addCatalogSection(BrowsePage p,Catalog catalog){
+        String key=catalogKey(catalog);
+        CatalogRow existing=p.catalogRows.get(key);
+        if(existing!=null)return existing;
+        LinearLayout section=g.column();
+        p.rows.addView(section);
+        CatalogRow row=new CatalogRow(catalog,section);
+        p.catalogRows.put(key,row);
+        section.addView(g.text(catalog.name+"  ·  "+catalog.addon.name,13,Glass.MUTED,false));
+        g.spacer(section,18);
+        return row;
     }
-    private void updateHero(BrowsePage p,Title title){p.hero=title;if(p.heroTitle==null)return;p.heroTitle.setText(title.name);p.heroSubtitle.setText(("series".equals(title.type)?"SERIES":"movie".equals(title.type)?"FILM":title.type.toUpperCase(Locale.ROOT))+(!title.year.isEmpty()?"   ·   "+title.year:"")+"   ·   YOUR STREMIO");p.heroDescription.setText(title.description.isEmpty()?"Press OK to explore this title, find a source and settle in.":title.description);String bg=title.background;if(bg.isEmpty()&&title.id.startsWith("tt"))bg="https://images.metahub.space/background/large/"+StremioClient.path(title.id)+"/img";Glass.load(p.heroArt,bg,g.u(1100));}
+
+    private List<String> savedRowOrder(BrowsePage p){
+        List<String> saved=new ArrayList<>();
+        try{
+            JSONArray ids=new JSONArray(app.settings.getString("catalogOrder."+p.page,"[]"));
+            for(int n=0;n<ids.length();n++)saved.add(ids.getString(n));
+        }catch(JSONException ignored){}
+        return saved;
+    }
+
+    private List<CatalogRow> orderedRows(BrowsePage p){
+        List<CatalogRow> rows=new ArrayList<>(p.catalogRows.values());
+        Map<String,Integer> rank=new HashMap<>();
+        for(String id:savedRowOrder(p))rank.putIfAbsent(id,rank.size());
+        rows.sort(Comparator.comparingInt(row->rank.getOrDefault(row.orderId,Integer.MAX_VALUE)));
+        return rows;
+    }
+
+    private void applyCatalogOrder(BrowsePage p){
+        List<CatalogRow> ordered=orderedRows(p);
+        int position=p.rows.getChildCount()-ordered.size();
+        View focused=p.rows.findFocus();
+        for(CatalogRow row:ordered){
+            if(p.rows.indexOfChild(row.view)!=position){
+                p.rows.removeView(row.view);
+                p.rows.addView(row.view,position);
+            }
+            position++;
+        }
+        if(focused!=null&&focused.isAttachedToWindow()&&!focused.hasFocus())focused.requestFocus();
+        p.reorderButton.setVisibility(ordered.size()>1?View.VISIBLE:View.INVISIBLE);
+    }
+
+    private void showRowOrder(BrowsePage p,String selected){
+        if(!p.valid)return;
+        List<CatalogRow> rows=orderedRows(p);
+        if(rows.size()<2)return;
+        List<GlassDialog.Choice> choices=new ArrayList<>();
+        int focused=0;
+        for(int n=0;n<rows.size();n++){
+            CatalogRow row=rows.get(n);
+            choices.add(new GlassDialog.Choice((n+1)+". "+row.name,row.provider));
+            if(row.orderId.equals(selected))focused=n;
+        }
+        modal(GlassDialog.choices(g,"Reorder "+p.page+" rows","Choose a row to move.",choices,focused,
+                index->showRowMoves(p,rows.get(index)))).show();
+    }
+
+    private void showRowMoves(BrowsePage p,CatalogRow row){
+        if(!p.valid)return;
+        List<CatalogRow> rows=orderedRows(p);
+        int index=rows.indexOf(row);
+        if(index<0){showRowOrder(p,null);return;}
+        List<GlassDialog.Choice> choices=new ArrayList<>();
+        List<Integer> positions=new ArrayList<>();
+        if(index>0){choices.add(new GlassDialog.Choice("Move up"));positions.add(index-1);}
+        if(index<rows.size()-1){choices.add(new GlassDialog.Choice("Move down"));positions.add(index+1);}
+        if(index>1){choices.add(new GlassDialog.Choice("Move to top"));positions.add(0);}
+        if(index<rows.size()-2){choices.add(new GlassDialog.Choice("Move to bottom"));positions.add(rows.size()-1);}
+        choices.add(new GlassDialog.Choice("Back to row order"));
+        modal(GlassDialog.choices(g,row.name,"",choices,-1,choice->{
+            if(choice<positions.size())saveRowMove(p,row,rows.get(positions.get(choice)),positions.get(choice)<index);
+            showRowOrder(p,row.orderId);
+        })).show();
+    }
+
+    private void saveRowMove(BrowsePage p,CatalogRow row,CatalogRow anchor,boolean before){
+        if(!p.valid)return;
+        List<CatalogRow> ordered=orderedRows(p);
+        if(!ordered.contains(row)||!ordered.contains(anchor))return;
+        ordered.remove(row);
+        ordered.add(ordered.indexOf(anchor)+(before?0:1),row);
+        List<String> visible=new ArrayList<>();
+        for(CatalogRow moved:ordered)visible.add(moved.orderId);
+        // Retain positions for providers that are temporarily absent.
+        Iterator<String> remaining=visible.iterator();
+        JSONArray saved=new JSONArray();
+        for(String id:savedRowOrder(p)){
+            if(!visible.contains(id))saved.put(id);
+            else if(remaining.hasNext())saved.put(remaining.next());
+        }
+        while(remaining.hasNext())saved.put(remaining.next());
+        app.settings.edit().putString("catalogOrder."+p.page,saved.toString()).apply();
+        applyCatalogOrder(p);
+    }
+
+    private void loadCatalogRow(String selected,BrowsePage p,Catalog catalog,LinearLayout section){
+        boolean live="Live".equals(selected);
+        String key=catalogKey(catalog);
+        LiveCatalogPage cached=live?liveCache.get(key):null;
+        if(cached!=null&&SystemClock.elapsedRealtime()-cached.loadedAt<LIVE_CACHE_MS){
+            renderCatalogRow(selected,p,catalog,section,cached.titles);
+            return;
+        }
+        browseTask(p,live?app.liveCatalogIo:app.io,()->app.api.catalog(catalog,"",0),items->{
+            if(section.getParent()!=p.rows)return;
+            if(live&&!items.isEmpty())liveCache.put(key,new LiveCatalogPage(new ArrayList<>(items.subList(0,Math.min(30,items.size())))));
+            renderCatalogRow(selected,p,catalog,section,items);
+        },e->{
+            if(section.getParent()!=p.rows)return;
+            section.removeAllViews();
+            section.addView(g.button(catalog.name+" · Retry",false,()->loadCatalogRow(selected,p,catalog,section)));
+            g.spacer(section,15);
+        });
+    }
+
+    private void renderCatalogRow(String selected,BrowsePage p,Catalog catalog,LinearLayout section,List<Title> items){
+        section.removeAllViews();
+        if(items.isEmpty()){
+            section.addView(g.text(catalog.name+" · Nothing here yet",14,Glass.MUTED,false));
+            g.spacer(section,20);
+            return;
+        }
+        String suffix="Home".equals(selected)?" · "+("series".equals(catalog.type)?"Series":"movie".equals(catalog.type)?"Movies":catalog.type):"";
+        addTitleRow(section,catalog.name+suffix,items,()->showCatalog(catalog),p);
+        if(p.hero==null)updateHero(p,items.get(0));
+    }
+
+    private void updateHero(BrowsePage p,Title title){
+        boolean first=p.hero==null;
+        p.hero=title;
+        if(p.heroTitle==null)return;
+        p.heroTitle.setText(title.name);
+        p.heroSubtitle.setText(("series".equals(title.type)?"SERIES":"movie".equals(title.type)?"FILM":title.type.toUpperCase(Locale.ROOT))+(!title.year.isEmpty()?"   ·   "+title.year:"")+"   ·   YOUR STREMIO");
+        p.heroDescription.setText(title.description.isEmpty()?"Press OK to explore this title, find a source and settle in.":title.description);
+        String image=title.background;
+        if(image.isEmpty()&&title.id.startsWith("tt"))image="https://images.metahub.space/background/large/"+StremioClient.path(title.id)+"/img";
+        String artwork=image;
+        if(p.heroArtwork!=null)main.removeCallbacks(p.heroArtwork);
+        p.heroArtwork=()->{if(p.valid)Glass.load(p.heroArt,artwork,g.u(1100),!artwork.isEmpty());};
+        if(first)p.heroArtwork.run();else main.postDelayed(p.heroArtwork,150);
+    }
     private void addTitleRow(LinearLayout parent,String name,List<Title> titles,Runnable more){addTitleRow(parent,name,titles,more,listing);}
     private void addTitleRow(LinearLayout parent,String name,List<Title> titles,Runnable more,BrowsePage p){
         LinearLayout label=g.row();TextView heading=g.text(name,20,Glass.WHITE,true);label.addView(heading,new LinearLayout.LayoutParams(0,-2,1));if(more!=null){TextView all=g.button("View all  →",false,more);all.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX,g.u(12));all.setMinHeight(0);all.setPadding(g.u(15),g.u(7),g.u(15),g.u(7));label.addView(all,new LinearLayout.LayoutParams(-2,g.u(32)));}parent.addView(label);g.spacer(parent,12);
         HorizontalScrollView scroller=new HorizontalScrollView(this);scroller.setHorizontalScrollBarEnabled(false);scroller.setClipToPadding(false);scroller.setClipChildren(false);LinearLayout cards=g.row();cards.setPadding(g.u(6),g.u(8),g.u(10),g.u(8));scroller.addView(cards);
-        int height=0;for(Title title:titles.subList(0,Math.min(30,titles.size()))){View card=poster(title,()->{if(p!=null)updateHero(p,title);});cards.addView(card,new LinearLayout.LayoutParams(g.u(title.cardWidth()),g.u(title.cardHeight())));height=Math.max(height,title.cardHeight());g.gap(cards,17);}
-        parent.addView(scroller,new LinearLayout.LayoutParams(-1,g.u(height+20)));g.spacer(parent,20);
-    }
-    private View poster(Title title,Runnable focused){
-        return new PosterCard(g,title,focused,()->showDetails(title),card->{
-            if(!title.background.isEmpty())return;
-            app.io.execute(()->{try{Title meta=app.api.meta(app.addons,title);main.post(()->{if(!isDestroyed())card.setPreview(meta);});}catch(Exception ignored){}});
-        });
+        for(Title title:titles.subList(0,Math.min(30,titles.size()))){
+            PosterCard card=new PosterCard(g,title,()->{if(p!=null)updateHero(p,title);},()->showDetails(title));
+            cards.addView(card,new LinearLayout.LayoutParams(g.u(PosterCard.WIDTH),g.u(PosterCard.HEIGHT)));
+            g.gap(cards,17);
+        }
+        parent.addView(scroller,new LinearLayout.LayoutParams(-1,g.u(PosterCard.HEIGHT+20)));g.spacer(parent,20);
     }
     private void empty(LinearLayout parent,String title,String message,String action,Runnable click){LinearLayout panel=g.column();g.pad(panel,22,20);g.material(panel,22);panel.addView(g.text(title,23,Glass.WHITE,true));g.spacer(panel,10);panel.addView(g.text(message,15,Glass.MUTED,false));g.spacer(panel,18);panel.addView(g.button(action,false,click),new LinearLayout.LayoutParams(-2,g.u(45)));parent.addView(panel,new LinearLayout.LayoutParams(-1,-2));}
 
@@ -224,7 +510,22 @@ public final class MainActivity extends Activity {
         browseTask(p,()->app.api.catalog(c,"",offset),items->{p.loading=false;p.rows.removeView(loading);addGrid(p.rows,items);if(items.isEmpty())p.rows.addView(g.text("You’ve reached the end.",15,Glass.MUTED,false));else if(c.supportsExtra("skip")){TextView more=g.button("Load more",false,()->{});more.setOnClickListener(v->{p.rows.removeView(more);loadCatalogPage(c,offset+items.size());});p.rows.addView(more);}},e->{p.loading=false;p.rows.removeView(loading);TextView retry=g.button("Try loading again",false,()->{});retry.setOnClickListener(v->{p.rows.removeView(retry);loadCatalogPage(c,offset);});p.rows.addView(retry);});
     }
     private void addGrid(LinearLayout parent,List<Title> titles){
-        LinearLayout line=null;int used=0;for(Title title:titles){int width=title.cardWidth()+17;if(line==null||used+width>1168){line=g.row();line.setGravity(Gravity.TOP);line.setPadding(g.u(6),g.u(8),g.u(6),g.u(16));parent.addView(line);used=0;}FrameLayout slot=new FrameLayout(this);slot.setClipChildren(false);slot.setClipToPadding(false);PosterCard card=(PosterCard)poster(title,null);card.useGridSlot(slot);slot.addView(card,new FrameLayout.LayoutParams(g.u(title.cardWidth()),g.u(title.cardHeight())));line.addView(slot,new LinearLayout.LayoutParams(g.u(title.cardWidth()),g.u(title.cardHeight())));g.gap(line,17);used+=width;}
+        LinearLayout line=null;
+        int used=0;
+        int slotWidth=PosterCard.WIDTH+17;
+        for(Title title:titles){
+            if(line==null||used+slotWidth>1168){
+                line=g.row();
+                line.setGravity(Gravity.TOP);
+                line.setPadding(g.u(6),g.u(8),g.u(6),g.u(16));
+                parent.addView(line);
+                used=0;
+            }
+            PosterCard card=new PosterCard(g,title,null,()->showDetails(title));
+            line.addView(card,new LinearLayout.LayoutParams(g.u(PosterCard.WIDTH),g.u(PosterCard.HEIGHT)));
+            g.gap(line,17);
+            used+=slotWidth;
+        }
     }
 
     private void showSearch(){
@@ -240,11 +541,18 @@ public final class MainActivity extends Activity {
         detailOrigin=page;selectedSeason=-1;newScreen();page="Details";detail=title;renderDetails(title,false);task(()->app.api.meta(app.addons,title),meta->{detail=meta;renderDetails(meta,true);},e->toast("Showing available title information. "+StremioClient.readable(e)));
     }
     private void renderDetails(Title title,boolean loaded){
-        root.removeAllViews();root.setBackground(new GradientDrawable(GradientDrawable.Orientation.TL_BR,new int[]{0xff122f3a,0xff171a32,0xff0a1420}));ImageView art=g.image(title.background,g.u(1200));g.at(root,art,1280,720,0,0);View shade=new View(this);shade.setBackground(new GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT,new int[]{0xff0a1420,0xf00a1420,0xa0101423,0x850b1120}));g.at(root,shade,1280,720,0,0);
+        root.removeAllViews();
+        boolean cinema=g.theme()==Glass.Theme.CINEMA;
+        int[] background=cinema?g.theme().surface:new int[]{0xff122f3a,0xff171a32,0xff0a1420};
+        root.setBackground(new GradientDrawable(GradientDrawable.Orientation.TL_BR,background));
+        ImageView art=g.image(title.background,g.u(1200));g.at(root,art,1280,720,0,0);
+        int[] scrim=cinema?new int[]{0xff0c0d12,0xf00c0d12,0x780c0d12,0x380c0d12}:
+                new int[]{0xff0a1420,0xf00a1420,0xa0101423,0x850b1120};
+        View shade=new View(this);shade.setBackground(new GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT,scrim));g.at(root,shade,1280,720,0,0);
         brand();TextView back=g.button("←  Back",false,this::backFromDetails);g.at(root,back,130,46,1098,30);
-        String kind="series".equals(title.type)?"SERIES":"movie".equals(title.type)?"FILM":title.type.toUpperCase(Locale.ROOT);TextView eyebrow=g.text(kind+"   /   "+(title.year.isEmpty()?"ON YOUR STREMIO":title.year),12,Glass.MINT,true);eyebrow.setLetterSpacing(.12f);g.at(root,eyebrow,850,25,56,135);
+        String kind="series".equals(title.type)?"SERIES":"movie".equals(title.type)?"FILM":title.type.toUpperCase(Locale.ROOT);TextView eyebrow=g.text(kind+"   /   "+(title.year.isEmpty()?"ON YOUR STREMIO":title.year),12,g.accent(),true);eyebrow.setLetterSpacing(.12f);g.at(root,eyebrow,850,25,56,135);
         TextView name=g.text(title.name,47,Glass.WHITE,true);name.setLetterSpacing(-.025f);name.setMaxLines(2);name.setEllipsize(TextUtils.TruncateAt.END);g.at(root,name,850,114,52,178);
-        String rating=text(title.json,"imdbRating"),runtime=text(title.json,"runtime");JSONArray genres=title.json.optJSONArray("genres");String facts=(!rating.isEmpty()?"★ "+rating+"    ":"")+runtime;if(genres!=null)for(int i=0;i<Math.min(3,genres.length());i++)facts+="    "+genres.optString(i);g.at(root,g.text(facts,14,Glass.MINT,false),850,28,56,303);
+        String rating=text(title.json,"imdbRating"),runtime=text(title.json,"runtime");JSONArray genres=title.json.optJSONArray("genres");String facts=(!rating.isEmpty()?"★ "+rating+"    ":"")+runtime;if(genres!=null)for(int i=0;i<Math.min(3,genres.length());i++)facts+="    "+genres.optString(i);g.at(root,g.text(facts,14,g.accent(),false),850,28,56,303);
         TextView description=g.text(title.description.isEmpty()?(loaded?"Discover available sources for this title.":"Loading title information…"):title.description,17,Glass.MUTED,false);description.setMaxLines(4);description.setEllipsize(TextUtils.TruncateAt.END);description.setLineSpacing(g.u(6),1);g.at(root,description,800,112,56,347);
         LinearLayout actions=g.row();List<Video> videos=title.videos();String initial=title.id;
         JSONObject item=app.libraryItem(title.id);JSONObject state=item==null?null:item.optJSONObject("state");String last=state==null?"":text(state,"video_id");if("series".equals(title.type)){
@@ -298,10 +606,12 @@ public final class MainActivity extends Activity {
         play(title,videoId,streams,index);
     }
 
-    private void showSettings(){
+    private void showSettings(){showSettings(false);}
+
+    private void showSettings(boolean focusTheme){
         newScreen();page="Settings";brand();TextView back=g.button("←  Back",false,this::backToBrowse);g.at(root,back,130,46,1098,30);g.at(root,g.text("Make yourself at home.",36,Glass.WHITE,true),1100,60,54,115);
         LinearLayout account=g.column();g.pad(account,28,25);g.material(account,28);account.addView(g.text("YOUR STREMIO",11,Glass.MINT,true));g.spacer(account,20);account.addView(g.text(app.connected()?app.accountName:"A cinema with your name on it.",25,Glass.WHITE,true));g.spacer(account,12);account.addView(g.text(app.connected()?app.addons.size()+" connected add-ons · Library sync on":"Scan a code to bring your library and add-ons.",15,Glass.MUTED,false));g.spacer(account,25);
-        TextView connect=g.button(app.connected()?"Refresh Stremio":"Connect Stremio",true,()->{if(!app.connected()){showPairing();return;}toast("Refreshing your library and add-ons…");task(()->{app.refresh();return true;},v->{toast("Stremio is up to date");invalidateBrowse();showSettings();},e->toast(StremioClient.readable(e)));});account.addView(connect,new LinearLayout.LayoutParams(-2,g.u(48)));g.spacer(account,14);
+        TextView connect=g.button(app.connected()?"Refresh Stremio":"Connect Stremio",true,()->{if(!app.connected()){showPairing();return;}toast("Refreshing your library and add-ons…");task(()->{app.refresh();return true;},v->{toast("Stremio is up to date");clearLiveCache();invalidateBrowse();showSettings();},e->toast(StremioClient.readable(e)));});account.addView(connect,new LinearLayout.LayoutParams(-2,g.u(48)));g.spacer(account,14);
         if(app.connected())account.addView(g.button("Disconnect this TV",false,()->modal(GlassDialog.confirm(g,"Disconnect Stremio?","Your account stays on Stremio. The connection and saved account data will be removed from this TV.","Keep connected","Disconnect",()->{if(playerPanel!=null)stopPlayer();invalidateBrowse();app.disconnect();showPairing();})).show()),new LinearLayout.LayoutParams(-2,g.u(48)));
         g.at(root,account,510,356,56,207);
         LinearLayout prefs=g.column();g.pad(prefs,25,23);g.material(prefs,28);prefs.addView(g.text("PLAYBACK",11,Glass.MINT,true));g.spacer(prefs,18);
@@ -309,8 +619,25 @@ public final class MainActivity extends Activity {
         TextView language=g.button("Audio language: "+app.settings.getString("audioLanguage","en"),false,()->showAudioLanguages());prefs.addView(language,new LinearLayout.LayoutParams(-1,g.u(47)));g.spacer(prefs,11);
         prefs.addView(g.button("View connected add-ons",false,this::showAddons),new LinearLayout.LayoutParams(-1,g.u(47)));
         g.at(root,prefs,595,356,590,207);
-        TextView update=g.button("Check for app updates",false,()->{if(updates==null)updates=new AppUpdateScreen(this,app.updater);updates.check();});g.at(root,update,355,47,56,580);
-        TextView note=g.text("Luma TV  "+UpdatePackage.currentVersion(this)+"   ·   Glass, made for your big screen.",13,Glass.MUTED,false);g.at(root,note,740,26,440,591);footer("Add or configure providers in Stremio on your phone, then refresh them here.");connect.requestFocus();
+        TextView update=g.button("Check for app updates",false,()->{if(updates==null)updates=new AppUpdateScreen(this,app.updater);updates.check();});
+        g.at(root,update,510,47,56,578);
+        TextView theme=g.button("Theme · "+g.theme().label,false,this::showThemes);
+        g.at(root,theme,595,47,590,578);
+        TextView note=g.text("Luma TV  "+UpdatePackage.currentVersion(this),13,Glass.MUTED,false);
+        g.at(root,note,1000,26,58,637);
+        footer("Add or configure providers in Stremio on your phone, then refresh them here.");
+        if(focusTheme) theme.requestFocus(); else connect.requestFocus();
+    }
+    private void showThemes(){
+        Glass.Theme[] themes=Glass.Theme.values();
+        List<GlassDialog.Choice> choices=new ArrayList<>();
+        for(Glass.Theme theme:themes) choices.add(new GlassDialog.Choice(theme.label,theme.description));
+        modal(GlassDialog.choices(g,"Theme","Choose how Luma looks on this TV.",choices,g.theme().ordinal(),index->{
+            Glass.Theme theme=themes[index];
+            app.settings.edit().putString("theme",theme.name()).apply();
+            g.setTheme(theme,shell);
+            showSettings(true);
+        })).show();
     }
     private void showAudioLanguages(){
         String[] codes={"en","fr","es","de","pt","hi","it"};

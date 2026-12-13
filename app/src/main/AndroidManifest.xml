@@ -8,7 +8,7 @@
     <queries>
         <intent><action android:name="android.intent.action.INSTALL_PACKAGE" /><data android:mimeType="application/vnd.android.package-archive" /></intent>
     </queries>
-    <application android:name=".LumaApp" android:theme="@style/AppTheme" android:label="Luma TV"
+    <application android:name=".LumaApp" android:theme="@style/AppTheme" android:label="${appLabel}"
         android:icon="@drawable/icon" android:banner="@drawable/banner" android:allowBackup="false"
         android:usesCleartextTraffic="true" android:supportsRtl="true">
         <provider android:name=".UpdateFileProvider" android:authorities="${applicationId}.updates"
