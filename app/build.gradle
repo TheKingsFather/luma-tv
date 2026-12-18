@@ -6,8 +6,8 @@ android {
         applicationId 'tv.luma'
         minSdk 26
         targetSdk 34
-        versionCode 21
-        versionName '0.8.1'
+        versionCode 22
+        versionName '0.9.0'
         manifestPlaceholders = [appLabel: 'Luma TV']
         testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
     }
@@ -18,7 +18,7 @@ android {
             manifestPlaceholders = [appLabel: 'Luma TV Preview']
         }
         release {
-            // Keep the installed 0.7.3 package ID so Android preserves pairing and settings.
+            // Stable package ID. Android also requires matching certificates for in-place updates.
             applicationIdSuffix '.debug'
             debuggable false
             minifyEnabled false

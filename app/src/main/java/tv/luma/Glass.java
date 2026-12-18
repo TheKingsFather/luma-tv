@@ -13,6 +13,20 @@ import android.widget.*;
 public final class Glass {
     public static final int WHITE=0xfff4f8ff,MUTED=0xffaab9ce,MINT=0xffc0f4e1,BG=0xff080e1b;
     public enum Theme {
+        LIQUID("Liquid Glass", "Pearl edges, translucent panels and cool ambient light.", 0xff080f1b,
+                new int[]{0xff164254,0xff333769,0xff163541},
+                new int[]{0xff24384e,0xff142034},0xffb8f6fb,0xffa1cff6,
+                new int[]{0xdf426882,0xdb233f59,0xee162b42},
+                new int[]{0xffefffff,0xffb8f6fb,0xffa1cff6},0x0dc4f7ff),
+        OLED("Cinema OLED", "True black backgrounds with bright ivory controls.", Color.BLACK,
+                new int[]{0,0,0}, new int[]{0xff101010,0xff060606},0xfff8f8f8,0xffdcdcdc,
+                new int[]{0xff292929,0xff191919,0xff111111},
+                new int[]{Color.WHITE,0xffdddddd,0xffbbbbbb},0),
+        ADAPTIVE("Adaptive", "Light and focus colours drawn from the current artwork.", 0xff0a0e14,
+                new int[]{0xff183033,0xff183a40,0xff102225},
+                new int[]{0xff1d2b37,0xff111c27},MINT,0xff95dfdf,
+                new int[]{0xda324955,0xdf253240,0xff172431},
+                new int[]{MINT,0xffbfeaff,0xff94dbdb},0x0affffff),
         CINEMA("Cinema", "Graphite surfaces, vivid artwork and lavender focus.", 0xff0c0d12,
                 new int[]{0xff0c0d12, 0xff0c0d12, 0xff0c0d12},
                 new int[]{0xff1c1e28, 0xff151620},
@@ -60,16 +74,53 @@ public final class Glass {
             for (Theme theme: values()) {
                 if (theme.name().equals(name)) return theme;
             }
-            return CINEMA;
+            return name==null||name.isEmpty()?LIQUID:CINEMA;
         }
     }
 
     public final Activity activity;
     public final float scale;
-    private Theme theme=Theme.CINEMA;
+    private Theme theme=Theme.LIQUID;
+    private int adaptiveAccent=MINT;
+    private int adaptiveGlow=0xff183a40;
+    private final java.util.WeakHashMap<Drawable,Boolean> reactive=new java.util.WeakHashMap<>();
 
     Theme theme(){return theme;}
-    int accent(){return theme==Theme.CINEMA?theme.highlight:MINT;}
+    int accent(){return theme==Theme.ADAPTIVE?adaptiveAccent:theme.highlight;}
+
+    // Sample 63 pixels at most. A dominant hue bin avoids muddy mixed colours.
+    static int artColor(Bitmap bitmap,int fallback){
+        if(bitmap==null||bitmap.isRecycled()||bitmap.getConfig()==Bitmap.Config.HARDWARE)return fallback;
+        float[] hsv=new float[3],weights=new float[24];
+        int best=0;
+        try{
+            int w=bitmap.getWidth(),h=bitmap.getHeight();
+            for(int y=1;y<14;y+=2)for(int x=1;x<18;x+=2){
+                int pixel=bitmap.getPixel(x*w/18,y*h/14);
+                if(Color.alpha(pixel)<160)continue;
+                Color.colorToHSV(pixel,hsv);
+                if(hsv[1]<.16f||hsv[2]<.20f)continue;
+                int bin=Math.round(hsv[0]/15f)%24;
+                weights[bin]+=hsv[1]*hsv[2];
+                if(weights[bin]>weights[best])best=bin;
+            }
+        }catch(IllegalStateException unavailable){return fallback;}
+        if(weights[best]==0)return fallback;
+        return Color.HSVToColor(new float[]{best*15f,.36f,1f});
+    }
+
+    void adapt(Bitmap bitmap){
+        if(theme!=Theme.ADAPTIVE)return;
+        int color=artColor(bitmap,MINT);
+        if(color==adaptiveAccent)return;
+        adaptiveAccent=color;
+        float[] hsv=new float[3];
+        Color.colorToHSV(color,hsv);
+        hsv[1]=.72f;
+        hsv[2]=.36f;
+        adaptiveGlow=Color.HSVToColor(hsv);
+        for(Drawable d:reactive.keySet())d.invalidateSelf();
+    }
 
     void setTheme(Theme value, View root) {
         theme=value;
@@ -102,11 +153,10 @@ public final class Glass {
             private Theme applied;
             @Override public void draw(Canvas canvas){
                 if(applied!=theme){
-                    int base=theme==Theme.CINEMA?theme.background:0xff0a1420;
+                    int base=theme.background&0xffffff;
                     setOrientation(bottom?Orientation.TOP_BOTTOM:Orientation.LEFT_RIGHT);
-                    setColors(bottom?new int[]{base&0x00ffffff,base}:
-                            theme==Theme.CINEMA?new int[]{base,0xc00c0d12,0x120c0d12}:
-                                    new int[]{0xff0a1725,0xee0b1828,0x50091423});
+                    setColors(bottom?new int[]{base,base|0x90000000,base|0xff000000}:
+                            new int[]{base|0xf5000000,base|0xe2000000,base|0xb8000000,base|0x33000000,base});
                     applied=theme;
                 }
                 super.draw(canvas);
@@ -230,9 +280,15 @@ public final class Glass {
     public View icon(String shape,int color,int size){if("logo".equals(shape)){ImageView logo=new ImageView(activity);logo.setImageResource(tv.luma.R.drawable.icon);logo.setLayoutParams(new LinearLayout.LayoutParams(u(size),u(size)));return logo;}Icon v=new Icon(activity,shape,color);v.setLayoutParams(new LinearLayout.LayoutParams(u(size),u(size)));return v;}
     public static void fullscreen(Activity a){a.getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_FULLSCREEN|View.SYSTEM_UI_FLAG_HIDE_NAVIGATION|View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY|View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN|View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION|View.SYSTEM_UI_FLAG_LAYOUT_STABLE);}
     private final class Ambient extends Drawable {
+        Ambient(){reactive.put(this,true);}
         final Paint p=new Paint(Paint.ANTI_ALIAS_FLAG);
         @Override public void draw(Canvas c){Rect b=getBounds();float w=b.width(),h=b.height();c.drawColor(theme.background);
-            if(theme==Theme.CINEMA)return;
+            if(theme==Theme.CINEMA||theme==Theme.OLED||w==0||h==0)return;
+            if(theme==Theme.ADAPTIVE){
+                glow(c,w*.12f,h*.54f,w*.62f,adaptiveGlow);
+                glow(c,w*.84f,h*.24f,w*.54f,adaptiveGlow);
+                return;
+            }
             glow(c,w*.07f,h*.48f,w*.65f,theme.glow[0]);glow(c,w*.86f,h*.3f,w*.55f,theme.glow[1]);glow(c,w*.67f,h*1.08f,w*.55f,theme.glow[2]);
             p.setShader(new LinearGradient(0,0,w,h,new int[]{0x061fffff,0x001fffff,theme.sheen},null,Shader.TileMode.CLAMP));c.drawRect(b,p);p.setShader(null);
         }
@@ -241,27 +297,69 @@ public final class Glass {
     }
     private final class Material extends Drawable {
         final Paint p=new Paint(Paint.ANTI_ALIAS_FLAG);final float radius;final boolean focus,primary;
-        Material(float radius,boolean focus,boolean primary){this.radius=radius;this.focus=focus;this.primary=primary;}
-        @Override public void draw(Canvas c){RectF r=new RectF(getBounds());r.inset(1.5f,1.5f);
-            if(theme==Theme.CINEMA){
-                p.setColor(primary?theme.highlight:focus?theme.focusFill[0]:theme.surface[0]);
+        Material(float radius,boolean focus,boolean primary){this.radius=radius;this.focus=focus;this.primary=primary;if(focus||primary)reactive.put(this,true);}
+        @Override public void draw(Canvas c){RectF r=new RectF(getBounds());float stroke=focus?Math.max(3f,3f*scale):1.3f;
+            float inset=Math.max(1.5f,stroke/2f);
+            r.inset(inset,inset);
+            if(focus){
+                // Use a dark inner edge so the ring stays visible over bright buttons.
+                p.setStyle(Paint.Style.FILL);
+                p.setShader(new LinearGradient(r.left,r.top,r.right,r.bottom,
+                        primary?new int[]{accent(),theme.highlightEnd}:theme.focusFill,
+                        null,Shader.TileMode.CLAMP));
                 c.drawRoundRect(r,radius,radius,p);
-                p.setStyle(Paint.Style.STROKE);p.setStrokeWidth(focus?2.7f:1.3f);
-                p.setColor(focus?theme.highlight:0x20d3c5ff);
+                p.setShader(null);
+                p.setStyle(Paint.Style.STROKE);
+                p.setStrokeWidth(stroke);
+                p.setColor(accent());
+                c.drawRoundRect(r,radius,radius,p);
+                float edge=Math.max(1f,1.5f*scale);
+                float offset=(stroke+edge)/2f;
+                r.inset(offset,offset);
+                float innerRadius=Math.max(0,radius-offset);
+                p.setStrokeWidth(edge);
+                p.setColor(0xcc080e1b);
+                c.drawRoundRect(r,innerRadius,innerRadius,p);
+                p.setStyle(Paint.Style.FILL);
+                return;
+            }
+            if(theme==Theme.CINEMA||theme==Theme.OLED){
+                p.setColor(primary?theme.highlight:theme.surface[0]);
+                c.drawRoundRect(r,radius,radius,p);
+                p.setStyle(Paint.Style.STROKE);p.setStrokeWidth(stroke);
+                p.setColor(0x20d3c5ff);
                 c.drawRoundRect(r,radius,radius,p);p.setStyle(Paint.Style.FILL);
                 return;
             }
-            p.setStyle(Paint.Style.FILL);p.setShader(new LinearGradient(r.left,r.top,r.right,r.bottom,primary?new int[]{theme.highlight,theme.highlightEnd}:focus?theme.focusFill:new int[]{0x75435168,0x78263549,0x851b2b3b},null,Shader.TileMode.CLAMP));c.drawRoundRect(r,radius,radius,p);p.setShader(null);
-            p.setStyle(Paint.Style.STROKE);p.setStrokeWidth(focus?2.7f:1.3f);p.setShader(new LinearGradient(r.left,r.top,r.right,r.bottom,focus?theme.focusStroke:new int[]{0x60f0ffff,0x12ffffff,0x30ffffff},null,Shader.TileMode.CLAMP));c.drawRoundRect(r,radius,radius,p);p.setShader(null);p.setStyle(Paint.Style.FILL);
+            p.setStyle(Paint.Style.FILL);p.setShader(new LinearGradient(r.left,r.top,r.right,r.bottom,primary?new int[]{accent(),theme.highlightEnd}:theme==Theme.LIQUID?new int[]{0xa1516578,0xbc223347,0xc217283e}:new int[]{0x75435168,0x78263549,0x851b2b3b},null,Shader.TileMode.CLAMP));c.drawRoundRect(r,radius,radius,p);p.setShader(null);
+            p.setStyle(Paint.Style.STROKE);p.setStrokeWidth(stroke);p.setShader(new LinearGradient(r.left,r.top,r.right,r.bottom,new int[]{0x60f0ffff,0x12ffffff,0x30ffffff},null,Shader.TileMode.CLAMP));c.drawRoundRect(r,radius,radius,p);p.setShader(null);p.setStyle(Paint.Style.FILL);
         }
         @Override public void getOutline(Outline outline){outline.setRoundRect(getBounds(),radius);}
         @Override public void setAlpha(int a){}@Override public void setColorFilter(ColorFilter f){}@Override public int getOpacity(){return PixelFormat.TRANSLUCENT;}
     }
     public static final class Icon extends View {
-        final String shape;final Paint p=new Paint(Paint.ANTI_ALIAS_FLAG);final int color;
+        final Path path=new Path();final String shape;final Paint p=new Paint(Paint.ANTI_ALIAS_FLAG);final int color;
         Icon(Context c,String shape,int color){super(c);this.shape=shape;this.color=color;setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);}
         @Override protected void onDraw(Canvas c){float s=Math.min(getWidth(),getHeight());c.save();c.translate((getWidth()-s)/2,(getHeight()-s)/2);c.scale(s/24,s/24);p.setColor(color);p.setStrokeWidth(1.6f);p.setStyle(Paint.Style.STROKE);p.setStrokeCap(Paint.Cap.ROUND);p.setStrokeJoin(Paint.Join.ROUND);
-            Path path=new Path();switch(shape){
+            path.reset();switch(shape){
+                case "home":
+                    path.moveTo(3,10);path.lineTo(12,3);path.lineTo(21,10);path.lineTo(21,20);
+                    path.lineTo(15,20);path.lineTo(15,14);path.lineTo(9,14);path.lineTo(9,20);
+                    path.lineTo(3,20);path.close();c.drawPath(path,p);break;
+                case "movies":
+                    c.drawRoundRect(3,5,21,20,2,2,p);c.drawLine(3,10,21,10,p);
+                    for(int x=6;x<20;x+=6)c.drawLine(x,10,x+3,5,p);break;
+                case "series":
+                    c.drawRoundRect(2,7,22,20,3,3,p);c.drawLine(6,3,18,3,p);
+                    path.moveTo(10,11);path.lineTo(15,13.5f);path.lineTo(10,16);path.close();
+                    p.setStyle(Paint.Style.FILL);c.drawPath(path,p);break;
+                case "live":
+                    c.drawCircle(12,12,1.5f,p);
+                    for(int r=6;r<=10;r+=4)for(int a=-45;a<=135;a+=180)
+                        c.drawArc(12-r,12-r,12+r,12+r,a,90,false,p);break;
+                case "library":
+                    path.moveTo(5,4);path.lineTo(19,4);path.lineTo(19,21);path.lineTo(12,16);
+                    path.lineTo(5,21);path.close();c.drawPath(path,p);break;
                 case "search":c.drawCircle(10,10,6,p);c.drawLine(14.5f,14.5f,21,21,p);break;
                 case "play":p.setStyle(Paint.Style.FILL);path.moveTo(7,4);path.lineTo(21,12);path.lineTo(7,20);path.close();c.drawPath(path,p);break;
                 case "logo":p.setStrokeWidth(3);path.moveTo(6,4);path.lineTo(6,20);path.lineTo(20,20);c.drawPath(path,p);c.drawLine(12,4,21,13,p);break;

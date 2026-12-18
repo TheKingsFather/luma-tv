@@ -64,7 +64,7 @@ public class DeviceSmokeTest {
         Assume.assumeFalse(app.connected());
         Intent intent=new Intent(app,MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);MainActivity activity=(MainActivity)instrumentation.startActivitySync(intent);
         try{
-            AtomicReference<View> explore=new AtomicReference<>();instrumentation.runOnMainSync(()->explore.set(findText(activity.getWindow().getDecorView(),"Explore the interface   →")));
+            AtomicReference<View> explore=new AtomicReference<>();instrumentation.runOnMainSync(()->explore.set(findText(activity.getWindow().getDecorView(),"Browse as guest   →")));
             assertNotNull(explore.get());instrumentation.runOnMainSync(()->explore.get().performClick());
             AtomicReference<View> poster=new AtomicReference<>();long deadline=System.currentTimeMillis()+25000;
             while(poster.get()==null&&System.currentTimeMillis()<deadline){instrumentation.runOnMainSync(()->poster.set(firstPoster(activity.getWindow().getDecorView())));Thread.sleep(200);}

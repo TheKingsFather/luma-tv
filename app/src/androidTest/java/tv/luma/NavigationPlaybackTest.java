@@ -539,10 +539,10 @@ public class NavigationPlaybackTest {
             open();
             onMain(()->{
                 View originalBrowse=root();
-                assertEquals(Glass.Theme.CINEMA,activity.glass().theme());
+                assertEquals(Glass.Theme.LIQUID,activity.glass().theme());
                 int cinema=ambientPixel(originalBrowse);
-                find(root(),"⚙").performClick();
-                find(root(),"Theme · Cinema").performClick();
+                root().findViewWithTag("luma.settings").performClick();
+                find(root(),"Theme · Liquid Glass").performClick();
                 List<?> dialogs=(List<?>)field(activity,"browseDialogs");
                 choose((Dialog)dialogs.get(dialogs.size()-1),"Ember");
                 assertEquals(Glass.Theme.EMBER,activity.glass().theme());

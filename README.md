@@ -1,8 +1,16 @@
 # Luma TV
 
-Luma TV **0.8.1** is a native Android TV client with Stremio QR pairing and D-pad navigation. It supports Android 8.0 and later.
+Luma TV **0.9.0** is a native Android TV client with Stremio QR pairing and D-pad navigation. It supports Android 8.0 and later.
 
-[Download Luma TV 0.8.1](https://github.com/TheKingsFather/luma-tv/releases/download/v0.8.1/Luma-TV-0.8.1.apk) · [Source](https://github.com/TheKingsFather/luma-tv)
+[Previous release · 0.8.1](https://github.com/TheKingsFather/luma-tv/releases/download/v0.8.1/Luma-TV-0.8.1.apk) · [Source](https://github.com/TheKingsFather/luma-tv)
+
+## New in 0.9.0
+
+- Browse with a floating navigation bar, a clock, a profile shortcut and full-screen artwork. Press Up from the first poster row for Play or Episodes, Trailer and Details. Trailer opens YouTube when a provider supplies a video ID.
+- Posters show viewing progress and available format metadata. Open Library for Continue Watching, unwatched saves in Watchlist, Movies and Series.
+- Open Live → Programme guide to see Now and Next where available. Press Right to toggle a favourite. Recent channels stay on the device and private viewing skips history.
+- The floating player shows available track information, a seek thumbnail when a frame can be read, and an autoplay countdown for the next episode.
+- Choose Liquid Glass, Cinema OLED or Adaptive in Settings → Theme. Existing theme preferences are respected.
 
 ## New in 0.8.1
 
@@ -23,13 +31,15 @@ Open **Settings → Privacy** to choose which add-ons receive searches, turn off
 
 ## Installing and updating
 
-This release updates 0.8.0 and the published 0.7.3 preview in place. Android identifies that installation as `tv.luma.debug`. The suffix is retained for compatibility. The stable build has debugging disabled. The older `tv.luma` app and the separate `tv.luma.navigation` preview keep their own data. If you are switching from either package, pair the new app separately.
+The main app uses `tv.luma.debug` with debugging disabled. The separate preview uses `tv.luma.preview`.
+
+**Signing change for 0.9.0** — The new sideload build uses a different certificate from 0.8.0 and 0.8.1. Android cannot install it over those versions. Removing the old main app clears its local settings and pairing. Only proceed if you are ready to pair again. Future in-place updates need the same signing key as the installed build.
 
 Choose **Settings → Check for app updates** to check the latest published stable
 GitHub Release. A newer release offers a download with progress and cancellation,
 then opens Android's package installer after verification. Android may first ask
 you to allow updates from Luma TV, and always requires installation confirmation.
-The update keeps your existing Stremio connection and preferences.
+Compatible in-place updates keep your existing Stremio connection and preferences.
 
 Public releases can be downloaded without a GitHub token.
 

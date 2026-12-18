@@ -45,6 +45,14 @@ public final class PlayerPanel {
     private LumaApp app;private Glass g;private PlayerActivity.Request request;private ExoPlayer player;private PlayerView video;
     private final Handler handler=new Handler(Looper.getMainLooper());
     private FrameLayout root,controls;private TextView titleLabel,status,timeLabel,endTimeLabel,playButton,sourceLabel;
+    private PlayerScrubber scrubber;
+    private ProgressBar spinner;
+    private TextView stats,upNextTime,upNextTitle;
+    private FrameLayout upNext;
+    private ImageView upNextArt;
+    private Video upcoming;
+    private boolean countedLive,upNextLoaded,stopped;
+    private Format shownFormat;
     private SeekBar seek;private int sourceIndex,serial=0,episodeCount=0;private boolean started,controlsVisible=true,dialogOpen,stopAtEnd=false,changingSource;
     private int sleepChoice;
     private long watchedSinceSync,lastSample,lastPosition,sleepAt;
@@ -62,6 +70,7 @@ public final class PlayerPanel {
             if(!seek.isPressed())seek.setProgress((int)(pos*1000/duration));
             seek.setSecondaryProgress((int)Math.min(1000,player.getBufferedPosition()*1000/duration));
         }
+        updateOverlays(pos,duration);
         if(watchedSinceSync>=15000)sync(false);
         if(sleepAt>0&&now>=sleepAt){sleepAt=0;sleepChoice=0;player.pause();showControls(true);g.notice("Sleep timer finished");}
         handler.postDelayed(this,1000);
@@ -73,6 +82,9 @@ public final class PlayerPanel {
     }
     public void setMini(boolean value){
         if(value&&menu!=null)menu.dismiss();
+        scrubber.clear();
+        upNext.setVisibility(View.GONE);
+        spinner.setTranslationY(g.u(value?-42:-54));
         mini=value;handler.removeCallbacks(hide);controls.setVisibility(value?View.GONE:View.VISIBLE);miniBar.setVisibility(value?View.VISIBLE:View.GONE);controlsVisible=!value;
         FrameLayout.LayoutParams p=value?new FrameLayout.LayoutParams(g.u(416),g.u(282)):new FrameLayout.LayoutParams(-1,-1);
         if(value){p.gravity=Gravity.BOTTOM|Gravity.RIGHT;p.rightMargin=g.u(30);p.bottomMargin=g.u(40);}
@@ -86,7 +98,12 @@ public final class PlayerPanel {
         status=g.text("Opening your source…",18,g.accent(),true);
         status.setGravity(Gravity.CENTER);
         g.at(root,status,1020,72,130,305);
+        spinner=new ProgressBar(activity);
+        spinner.setIndeterminateTintList(android.content.res.ColorStateList.valueOf(g.accent()));
+        spinner.setTranslationY(g.u(-54));
+        root.addView(spinner,new FrameLayout.LayoutParams(g.u(36),g.u(36),Gravity.CENTER));
         buildTransport();
+        buildUpNext();
         miniBar=new FrameLayout(activity);g.material(miniBar,18);FrameLayout.LayoutParams bar=new FrameLayout.LayoutParams(-1,g.u(48));bar.gravity=Gravity.BOTTOM;root.addView(miniBar,bar);miniBar.setVisibility(View.GONE);
         miniPlay=g.button("Ⅱ",false,()->{if(player!=null)player.setPlayWhenReady(!player.getPlayWhenReady());});miniPlay.setPadding(0,0,0,0);miniPlay.setContentDescription("Pause or resume");g.at(miniBar,miniPlay,50,40,6,4);
         TextView rewind=g.button("−10",false,()->seekBy(-10000));rewind.setPadding(0,0,0,0);g.at(miniBar,rewind,54,40,62,4);
@@ -101,10 +118,20 @@ public final class PlayerPanel {
         controls=new FrameLayout(activity);
         controls.setTag("luma.player.transport");
         controls.setClipChildren(false);
-        controls.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
-                new int[]{Color.TRANSPARENT,0xca0a0b12,0xf90a0b12}));
         FrameLayout.LayoutParams panel=new FrameLayout.LayoutParams(-1,g.u(246),Gravity.BOTTOM);
+        panel.bottomMargin=g.u(22);
         root.addView(controls,panel);
+        View deck=new View(activity);
+        GradientDrawable surface=new GradientDrawable(GradientDrawable.Orientation.TL_BR,
+                new int[]{0xec101421,0xde000000|(g.theme().surface[0]&0xffffff),0xea090d18});
+        surface.setCornerRadius(g.u(32));
+        surface.setStroke(Math.max(1,g.u(1)),0x59ffffff);
+        deck.setBackground(surface);
+        g.at(controls,deck,1232,238,24,8);
+        stats=g.text("",14,g.accent(),true);
+        stats.setSingleLine();
+        stats.setGravity(Gravity.END|Gravity.CENTER_VERTICAL);
+        g.at(controls,stats,386,26,734,78);
 
         String title=request.title.name;
         for(Video video:request.title.videos()){
@@ -112,10 +139,10 @@ public final class PlayerPanel {
         }
         titleLabel=g.text(title,30,Glass.WHITE,true);
         titleLabel.setSingleLine(true);titleLabel.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        g.at(controls,titleLabel,958,39,56,40);
+        g.at(controls,titleLabel,1050,39,56,28);
         sourceLabel=g.text("",14,Glass.MUTED,false);
         sourceLabel.setSingleLine(true);sourceLabel.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        g.at(controls,sourceLabel,958,23,57,83);
+        g.at(controls,sourceLabel,652,25,57,78);
         qualityLabel=resolutionBadge(15,"luma.resolution.full");
         g.material(qualityLabel,11);
         g.at(controls,qualityLabel,84,33,1139,57);
@@ -135,12 +162,14 @@ public final class PlayerPanel {
         seek.setSecondaryProgressTintList(android.content.res.ColorStateList.valueOf(0xa09aa5bd));
         seek.setThumbTintList(android.content.res.ColorStateList.valueOf(g.accent()));
         g.at(controls,seek,1192,33,44,135);
+        scrubber=new PlayerScrubber(g,controls,video,handler);
+        seek.setKeyProgressIncrement(5);
         seek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){
             public void onStartTrackingTouch(SeekBar bar){handler.removeCallbacks(hide);}
             public void onStopTrackingTouch(SeekBar bar){delayHide();}
             public void onProgressChanged(SeekBar bar,int progress,boolean fromUser){
                 if(fromUser&&player!=null&&player.isCurrentMediaItemSeekable()&&player.getDuration()>0){
-                    player.seekTo(player.getDuration()*progress/1000);
+                    seekToPreview(player.getDuration()*progress/1000);
                     delayHide();
                 }
             }
@@ -203,6 +232,13 @@ public final class PlayerPanel {
     private void prepare(long position,boolean play){
         if(isFinishing())return;int token=++serial;changingSource=true;handler.removeCallbacks(hide);
         if(player!=null){video.setPlayer(null);player.release();player=null;}
+        scrubber.clear();
+        shownFormat=null;
+        stats.setText("");
+        upNext.setVisibility(View.GONE);
+        upNextLoaded=false;
+        upcoming=liveType(request.title.type)?null:nextVideo();
+        spinner.setVisibility(View.VISIBLE);
         updateResolution(VideoSize.UNKNOWN);
         timeLabel.setText("00:00");
         endTimeLabel.setText(liveType(request.title.type)?"LIVE":"--:--");
@@ -219,14 +255,23 @@ public final class PlayerPanel {
         TrackSelectionParameters prefs=player.getTrackSelectionParameters().buildUpon().setPreferredAudioLanguage(app.settings.getString("audioLanguage","en")).setPreferredTextLanguage(app.settings.getString("subtitleLanguage","en")).setTrackTypeDisabled(C.TRACK_TYPE_TEXT,!app.settings.getBoolean("subtitles",true)).build();player.setTrackSelectionParameters(prefs);
         player.addListener(new Player.Listener(){
             @Override public void onPlaybackStateChanged(int state){if(token!=serial)return;
+                spinner.setVisibility(state==Player.STATE_BUFFERING?View.VISIBLE:View.GONE);
                 if(state==Player.STATE_READY){started=true;changingSource=false;status.setVisibility(View.GONE);handler.removeCallbacks(watchdog);}
                 else if(state==Player.STATE_BUFFERING){status.setText("Finding the perfect frame…");status.setVisibility(View.VISIBLE);handler.removeCallbacks(watchdog);handler.postDelayed(watchdog,25000);}
                 else if(state==Player.STATE_ENDED){if(menu!=null)menu.dismiss();updateResolution(VideoSize.UNKNOWN);sync(true);if(liveType(request.title.type)){finish();return;}if(stopAtEnd){finish();return;}if(app.settings.getBoolean("autoplay",true)&&nextVideo()!=null)nextEpisode(true);else{showControls(true);status.setText("That’s a wrap.");status.setVisibility(View.VISIBLE);}}
+            }
+            @Override public void onRenderedFirstFrame(){
+                if(token==serial&&!isFinishing())scrubber.rendered();
             }
             @Override public void onVideoSizeChanged(VideoSize size){if(token==serial&&!isFinishing())updateResolution(size);}
             @Override public void onTracksChanged(Tracks tracks){if(token==serial&&!isFinishing()&&!tracks.isTypeSelected(C.TRACK_TYPE_VIDEO))updateResolution(VideoSize.UNKNOWN);}
             @Override public void onIsPlayingChanged(boolean playing){
                 if(token!=serial||isFinishing())return;
+                if(playing&&!privateSession&&!countedLive&&liveType(request.title.type)){
+                    countedLive=true;
+                    LiveGuide.watched(app,request.title);
+                }
+                if(!playing)upNext.setVisibility(View.GONE);
                 playButton.setText(playing?"Ⅱ  Pause":"▶  Play");if(miniPlay!=null)miniPlay.setText(playing?"Ⅱ":"▶");
                 delayHide();
             }
@@ -246,6 +291,7 @@ public final class PlayerPanel {
         player.setMediaSource(media);player.seekTo(Math.max(0,position));player.prepare();player.setPlayWhenReady(play);lastSample=0;lastPosition=position;
     }
     private void failover(){
+        spinner.setVisibility(View.GONE);
         if(isFinishing()||(dialogOpen&&menu==null))return;
         if(menu!=null)menu.dismiss();
         long position=player==null?0:player.getCurrentPosition();
@@ -319,9 +365,24 @@ public final class PlayerPanel {
     }
 
     private void trackMenu(){
-        showMenu("Audio & subtitles","Choose a track for this video.",new String[]{"Audio tracks","Embedded subtitles","Add-on subtitles"},-1,index->{
+        List<GlassDialog.Choice> tracks=Arrays.asList(
+            new GlassDialog.Choice("Audio tracks",activeTrack(C.TRACK_TYPE_AUDIO)),
+            new GlassDialog.Choice("Embedded subtitles",activeTrack(C.TRACK_TYPE_TEXT)),
+            new GlassDialog.Choice("Add-on subtitles",externalSub.isEmpty()?"Find subtitles online":"External track active"));
+        showMenu("Audio & subtitles","",tracks,-1,index->{
             if(index==0)chooseTrack(C.TRACK_TYPE_AUDIO);else if(index==1)chooseTrack(C.TRACK_TYPE_TEXT);else chooseExternalSubtitle();
         });
+    }
+    private String activeTrack(int type){
+        for(Tracks.Group group:player.getCurrentTracks().getGroups())if(group.getType()==type){
+            for(int n=0;n<group.length;n++)if(group.isTrackSelected(n)){
+                Format format=group.getTrackFormat(n);
+                String name=format.label;
+                if(name==null||name.isEmpty())name=format.language==null?"Default":Locale.forLanguageTag(format.language).getDisplayLanguage();
+                return name+(format.channelCount>0?"  ·  "+format.channelCount+" channels":"");
+            }
+        }
+        return type==C.TRACK_TYPE_TEXT?"Off":"No audio selected";
     }
     private void chooseTrack(int type){
         if(player==null)return;
@@ -405,7 +466,7 @@ public final class PlayerPanel {
         if(code==KeyEvent.KEYCODE_P||code==KeyEvent.KEYCODE_WINDOW){if(mini)activity.restorePlayer();else activity.miniPlayer();return true;}
         if(code==KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE||code==KeyEvent.KEYCODE_MEDIA_PLAY||code==KeyEvent.KEYCODE_MEDIA_PAUSE){if(player!=null){player.setPlayWhenReady(code==KeyEvent.KEYCODE_MEDIA_PLAY||code==KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE&&!player.getPlayWhenReady());showControls(true);}return true;}
         if(mini)return false;
-        if(!controlsVisible){if(code==KeyEvent.KEYCODE_DPAD_LEFT||code==KeyEvent.KEYCODE_DPAD_RIGHT){if(player!=null)player.seekTo(Math.max(0,player.getCurrentPosition()+(code==KeyEvent.KEYCODE_DPAD_LEFT?-10000:10000)));showControls(true);return true;}if(code==KeyEvent.KEYCODE_DPAD_CENTER||code==KeyEvent.KEYCODE_DPAD_UP||code==KeyEvent.KEYCODE_DPAD_DOWN||code==KeyEvent.KEYCODE_ENTER){showControls(true);return true;}}
+        if(!controlsVisible){if(code==KeyEvent.KEYCODE_DPAD_LEFT||code==KeyEvent.KEYCODE_DPAD_RIGHT){if(player!=null)seekBy(code==KeyEvent.KEYCODE_DPAD_LEFT?-10000:10000);showControls(true);return true;}if(code==KeyEvent.KEYCODE_DPAD_CENTER||code==KeyEvent.KEYCODE_DPAD_UP||code==KeyEvent.KEYCODE_DPAD_DOWN||code==KeyEvent.KEYCODE_ENTER){showControls(true);return true;}}
         delayHide();return false;
     }
     private void menuMessage(String title,String message){
@@ -446,10 +507,61 @@ public final class PlayerPanel {
         });
         dialog.show();
     }
-    private void seekBy(long delta){if(player!=null)player.seekTo(Math.max(0,player.getCurrentPosition()+delta));}
+    private void seekBy(long delta){
+        if(player!=null)seekToPreview(player.getCurrentPosition()+delta);
+    }
+    private void seekToPreview(long position){
+        if(!player.isCurrentMediaItemSeekable())return;
+        long duration=player.getDuration();
+        position=Math.max(0,position);
+        if(duration>0){
+            position=Math.min(position,duration);
+            if(!mini)scrubber.target((float)position/duration,clock(position));
+        }
+        player.seekTo(position);
+        delayHide();
+    }
+    private void buildUpNext(){
+        upNext=new FrameLayout(activity);
+        g.material(upNext,22);
+        g.at(root,upNext,449,108,793,323);
+        upNextArt=new ImageView(activity);
+        upNextArt.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        g.material(upNextArt,16);
+        g.at(upNext,upNextArt,146,84,12,12);
+        upNextTime=g.text("",15,g.accent(),true);
+        g.at(upNext,upNextTime,262,24,175,14);
+        upNextTitle=g.text("",17,Glass.WHITE,true);
+        upNextTitle.setMaxLines(2);
+        upNextTitle.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        g.at(upNext,upNextTitle,261,54,175,43);
+        upNext.setVisibility(View.GONE);
+    }
+    private void updateOverlays(long pos,long duration){
+        if(controlsVisible&&!dialogOpen){
+            Format format=player.getVideoFormat();
+            if(format!=shownFormat){
+                shownFormat=format;
+                stats.setText(format==null?"":PlayerReadout.stats(format.codecs,format.sampleMimeType,format.bitrate,format.frameRate));
+            }
+        }
+        int seconds=PlayerReadout.countdown(duration>0?duration-pos:0,player.getPlaybackParameters().speed);
+        boolean visible=duration>0&&seconds>0&&upcoming!=null&&!mini&&!stopped&&!stopAtEnd&&!dialogOpen&&episodeCount<2
+                &&player.isPlaying()&&app.settings.getBoolean("autoplay",true);
+        upNext.setVisibility(visible?View.VISIBLE:View.GONE);
+        if(!visible)return;
+        if(!upNextLoaded){
+            String image=text(upcoming.json,"thumbnail");
+            if(image.isEmpty())image=request.title.landscapeArtwork();
+            Glass.load(upNextArt,image,320);
+            upNextTitle.setText("S"+upcoming.season+" E"+upcoming.episode+"   "+upcoming.name);
+            upNextLoaded=true;
+        }
+        upNextTime.setText("Up next in "+seconds+"s");
+    }
     public void onBackPressed(){if(controlsVisible&&player!=null&&player.isPlaying())showControls(false);else finish();}
-    public void onResume(){if(player==null)return;if(backgroundWasPlaying){backgroundWasPlaying=false;player.play();}if(player.getPlaybackState()==Player.STATE_BUFFERING){handler.removeCallbacks(watchdog);handler.postDelayed(watchdog,25000);}delayHide();}
-    public void onStop(){if(player!=null){backgroundWasPlaying=player.getPlayWhenReady();sync(false);player.pause();lastSample=0;handler.removeCallbacks(hide);handler.removeCallbacks(watchdog);}}
-    public void release(){if(closed)return;sync(false);closed=true;serial++;for(Dialog dialog:new ArrayList<>(dialogs))if(dialog.isShowing())dialog.dismiss();dialogs.clear();dialogOpen=false;handler.removeCallbacksAndMessages(null);if(player!=null){video.setPlayer(null);player.release();player=null;}updateResolution(VideoSize.UNKNOWN);root.setKeepScreenOn(false);app.playback=null;}
+    public void onResume(){stopped=false;if(player==null)return;if(backgroundWasPlaying){backgroundWasPlaying=false;player.play();}if(player.getPlaybackState()==Player.STATE_BUFFERING){handler.removeCallbacks(watchdog);handler.postDelayed(watchdog,25000);}delayHide();}
+    public void onStop(){stopped=true;scrubber.clear();if(player!=null){backgroundWasPlaying=player.getPlayWhenReady();sync(false);player.pause();lastSample=0;handler.removeCallbacks(hide);handler.removeCallbacks(watchdog);}}
+    public void release(){if(closed)return;scrubber.clear();sync(false);closed=true;serial++;for(Dialog dialog:new ArrayList<>(dialogs))if(dialog.isShowing())dialog.dismiss();dialogs.clear();dialogOpen=false;handler.removeCallbacksAndMessages(null);if(player!=null){video.setPlayer(null);player.release();player=null;}updateResolution(VideoSize.UNKNOWN);root.setKeepScreenOn(false);app.playback=null;}
     private static String clock(long ms){long sec=Math.max(0,ms/1000);return sec>=3600?String.format(Locale.US,"%d:%02d:%02d",sec/3600,sec/60%60,sec%60):String.format(Locale.US,"%02d:%02d",sec/60,sec%60);}
 }

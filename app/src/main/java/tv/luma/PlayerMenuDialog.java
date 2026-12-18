@@ -24,8 +24,8 @@ final class PlayerMenuDialog extends Dialog {
         int[] colors=g.theme().surface.clone();
         for(int i=0;i<colors.length;i++)colors[i]=0xe8000000|(colors[i]&0x00ffffff);
         GradientDrawable glass=new GradientDrawable(GradientDrawable.Orientation.TL_BR,colors);
-        glass.setCornerRadius(g.u(24));
-        glass.setStroke(g.u(1),0x32ffffff);
+        glass.setCornerRadius(g.u(28));
+        glass.setStroke(g.u(1),0x55ffffff);
         pages.setBackground(glass);
         pages.setClipToOutline(true);
         setContentView(pages);
@@ -37,7 +37,7 @@ final class PlayerMenuDialog extends Dialog {
         window.setLayout(g.u(400),ViewGroup.LayoutParams.MATCH_PARENT);
         window.setWindowAnimations(R.style.PlayerMenuAnimation);
         window.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
-        window.setDimAmount(.10f);
+        window.setDimAmount(.22f);
         View decor=window.getDecorView();
         decor.setSystemUiVisibility(g.activity.getWindow().getDecorView().getSystemUiVisibility());
         decor.setPadding(0,g.u(18),g.u(18),g.u(18));
@@ -60,6 +60,8 @@ final class PlayerMenuDialog extends Dialog {
         TextView wordmark=g.text("LUMA",11,g.accent(),true);
         wordmark.setLetterSpacing(.2f);
         brand.addView(wordmark);
+        g.gap(brand,12);
+        brand.addView(g.text(nested?" /  TRACKS & OPTIONS":" /  PLAYER",11,Glass.MUTED,true));
         page.addView(brand);
         g.spacer(page,22);
         page.addView(g.text(title,26,Glass.WHITE,true));
@@ -70,7 +72,11 @@ final class PlayerMenuDialog extends Dialog {
             hint.setEllipsize(TextUtils.TruncateAt.END);
             page.addView(hint);
         }
-        g.spacer(page,18);
+        g.spacer(page,16);
+        View line=new View(g.activity);
+        line.setBackgroundColor(0x30ffffff);
+        page.addView(line,new LinearLayout.LayoutParams(-1,g.u(1)));
+        g.spacer(page,12);
         ScrollView scroll=new ScrollView(g.activity);
         scroll.setVerticalScrollBarEnabled(false);
         scroll.setFocusable(false);
@@ -124,7 +130,7 @@ final class PlayerMenuDialog extends Dialog {
         boolean detail=!item.description.isEmpty();
         row.setContentDescription(item.title+(checked?", selected":"")+(detail?", "+item.description:""));
         LinearLayout labels=g.column();
-        TextView label=g.text(item.title.replace('\n',' '),16,checked?Glass.MINT:Glass.WHITE,true);
+        TextView label=g.text(item.title.replace('\n',' '),16,checked?g.accent():Glass.WHITE,true);
         label.setMaxLines(2);
         label.setEllipsize(TextUtils.TruncateAt.END);
         labels.addView(label);
@@ -138,14 +144,15 @@ final class PlayerMenuDialog extends Dialog {
         row.addView(labels,new LinearLayout.LayoutParams(0,-2,1));
         if(checked){
             g.gap(row,10);
-            row.addView(g.icon("check",Glass.MINT,22));
+            row.addView(g.icon("check",g.accent(),22));
         }
         return row;
     }
 
     private void reveal(View page){
+        page.setTranslationX(g.u(12));
         page.setAlpha(0f);
-        page.animate().alpha(1f).setDuration(120).start();
+        page.animate().translationX(0).alpha(1f).setDuration(120).start();
     }
 
     @Override public void onBackPressed(){
