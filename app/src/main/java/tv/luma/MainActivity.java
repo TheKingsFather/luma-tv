@@ -380,7 +380,7 @@ public final class MainActivity extends Activity {
             if("movie".equals(t.type))films.add(t);
             if("series".equals(t.type))series.add(t);
             JSONObject state=t.json.optJSONObject("state");
-            if(state==null||state.optLong("timeOffset")==0&&state.optInt("timesWatched")==0&&state.optInt("flaggedWatched")==0)
+            if(state==null||state.optLong("timeOffset")==0&&state.optInt("timesWatched")==0&&state.optInt("flaggedWatched")==0&&!state.optBoolean("flaggedWatched"))
                 watchlist.add(t);
         }
         p.rows.removeAllViews();

@@ -18,7 +18,7 @@ final class LiveGuide {
     private final LinearLayout bar;
     private final Consumer<Title> tune,hero;
     private final Map<String,List<Title>> groups=new LinkedHashMap<>();
-    private static final String[] LABELS={"Programme guide","Favourites","Recently watched"};
+    private static final String[] LABELS={"Programme guide","Favourites","Continue watching"};
 
     LiveGuide(Glass glass,LumaApp application,LinearLayout parent,Consumer<Title> play,Consumer<Title> preview){
         g=glass;app=application;tune=play;hero=preview;
@@ -83,7 +83,13 @@ final class LiveGuide {
         List<Title> titles=new ArrayList<>();
         if(mode==2){
             if(app.privateViewing()){g.notice("History is hidden during private viewing.");return;}
-            for(String key:recent(app))if(channels.containsKey(key))titles.add(channels.get(key));
+            Set<String> history=new LinkedHashSet<>(recent(app));
+            for(Title previous:app.previousChannels())history.add(id(previous));
+            for(String key:history){
+                Title channel=channels.get(key);
+                if(channel!=null&&liveType(channel.type))titles.add(channel);
+                if(titles.size()==30)break;
+            }
         }else{
             for(Title t:channels.values())if(mode==0||stars.contains(id(t)))titles.add(t);
         }

@@ -23,6 +23,24 @@ public class ProtocolTest {
     @Test public void unwrapSupportsLibraryArrayAndAccountObject()throws Exception{assertTrue(StremioClient.unwrap(new JSONObject("{\"result\":[]}")) instanceof JSONArray);assertEquals("abcd",((JSONObject)StremioClient.unwrap(new JSONObject("{\"result\":{\"authKey\":\"abcd\"}}"))).getString("authKey"));}
     @Test public void libraryTitlesResolveUnderscoreId()throws Exception{Title t=new Title(new JSONObject("{\"_id\":\"tt123\",\"name\":\"Title\"}"));assertEquals("tt123",t.id);assertEquals("movie",t.type);}
     @Test public void episodeSortingUsesSeasonThenEpisode()throws Exception{Title t=new Title(new JSONObject("{\"id\":\"tt1\",\"videos\":[{\"id\":\"c\",\"season\":2,\"episode\":1},{\"id\":\"b\",\"season\":1,\"episode\":3},{\"id\":\"a\",\"season\":1,\"episode\":1}]}"));assertEquals("a",t.videos().get(0).id);assertEquals("c",t.videos().get(2).id);}
+    @Test public void episodeReleaseRespectsDateAndOffset()throws Exception{
+        java.time.Instant at=java.time.Instant.parse("2026-01-01T00:00:00Z");
+        assertTrue(new Video(new JSONObject().put("released","2026-01-02")).isFuture(at));
+        assertTrue(new Video(new JSONObject().put("released","2025-12-31T23:30:00-02:00")).isFuture(at));
+        assertFalse(new Video(new JSONObject().put("released","2026-01-01T01:00:00+02:00")).isFuture(at));
+        assertFalse(new Video(new JSONObject().put("released","2026-01-01T00:00:00")).isFuture(at));
+    }
+    @Test public void progressDoesNotRestoreRemovedSaves()throws Exception{
+        Title title=new Title(new JSONObject().put("id","movie"));
+        JSONObject item=title.libraryRecord(null,"today");
+        assertTrue(item.getBoolean("temp"));
+        item.put("temp",false);
+        assertFalse(title.libraryRecord(item,"later").getBoolean("temp"));
+        item.put("removed",true);
+        JSONObject resumed=title.libraryRecord(item,"later");
+        assertTrue(resumed.getBoolean("temp"));
+        assertFalse(resumed.getBoolean("removed"));
+    }
     @Test public void futureEpisodeCannotPlayEarly()throws Exception{assertTrue(new Video(new JSONObject("{\"released\":\"2099-01-01T00:00:00.000Z\"}")).isFuture());assertFalse(new Video(new JSONObject("{\"released\":\"2000-01-01T00:00:00.000Z\"}")).isFuture());}
     @Test public void nullableProtocolFieldsDoNotDisplayLiteralNull()throws Exception{assertEquals("",text(new JSONObject("{\"name\":null}"),"name"));}
 }

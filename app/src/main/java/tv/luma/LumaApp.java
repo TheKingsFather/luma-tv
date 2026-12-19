@@ -81,11 +81,31 @@ public final class LumaApp extends Application {
     public List<Title> libraryTitles(boolean continueOnly){
         List<JSONObject> rows=new ArrayList<>();synchronized(libraryLock){rows.addAll(library.values());}
         rows.sort((a,b)->text(b.optJSONObject("state")==null?b:b.optJSONObject("state"),"lastWatched").compareTo(text(a.optJSONObject("state")==null?a:a.optJSONObject("state"),"lastWatched")));
-        List<Title> out=new ArrayList<>();for(JSONObject j:rows){if(j.optBoolean("removed")||!continueOnly&&j.optBoolean("temp"))continue;JSONObject state=j.optJSONObject("state");if(continueOnly&&(state==null||state.optLong("timeOffset")<=0||state.optLong("duration")>0&&state.optLong("timeOffset")>=state.optLong("duration")*.95))continue;out.add(new Title(j));}return out;
+        List<Title> out=new ArrayList<>();
+        for(JSONObject item:rows){
+            if(continueOnly ? continueWatching(item) : !item.optBoolean("removed")&&!item.optBoolean("temp"))
+                out.add(new Title(item));
+        }
+        return out;
+    }
+    // Earlier versions synced channel offsets. Keep these accessible only in Live.
+    List<Title> previousChannels(){
+        List<Title> channels=new ArrayList<>();
+        synchronized(libraryLock){
+            for(JSONObject item:library.values())
+                if(liveType(text(item,"type"))&&inProgress(item))channels.add(new Title(item));
+        }
+        channels.sort(Comparator.comparing((Title t)->text(t.json.optJSONObject("state"),"lastWatched")).reversed());
+        return channels;
     }
     public JSONObject libraryItem(String id){synchronized(libraryLock){JSONObject j=library.get(id);try{return j==null?null:new JSONObject(j.toString());}catch(Exception e){return null;}}}
     public boolean saved(String id){JSONObject j=libraryItem(id);return j!=null&&!j.optBoolean("removed")&&!j.optBoolean("temp");}
-    public long resume(String id,String videoId){JSONObject j=libraryItem(id);JSONObject state=j==null?null:j.optJSONObject("state");if(state==null||!videoId.equals(text(state,"video_id")))return 0;long pos=state.optLong("timeOffset"),duration=state.optLong("duration");return duration>0&&pos>=duration*.95?0:pos;}
+    public long resume(String id,String videoId){
+        JSONObject item=libraryItem(id);
+        if(item==null||!continueWatching(item))return 0;
+        JSONObject state=item.optJSONObject("state");
+        return videoId.equals(text(state,"video_id"))?state.optLong("timeOffset"):0;
+    }
     public void toggleLibrary(Title title,java.util.function.Consumer<Boolean> callback){
         String key=authKey;
         writes.execute(()->{try{if(!connected()||!key.equals(authKey))return;JSONObject item=baseItem(title);boolean remove=saved(title.id);item.put("removed",remove).put("temp",false).put("_mtime",now());queue(item,key);
@@ -93,7 +113,7 @@ public final class LumaApp extends Application {
         }catch(Exception ignored){new android.os.Handler(android.os.Looper.getMainLooper()).post(()->callback.accept(saved(title.id)));}});
     }
     public void progress(Title title,String videoId,long position,long duration,long watched,boolean ended){
-        final String key=authKey;if(key.isEmpty()||duration<1||position<0||privateViewing())return;
+        final String key=authKey;if(liveType(title.type)||key.isEmpty()||duration<1||position<0||privateViewing())return;
         writes.execute(()->{try{if(!key.equals(authKey)||privateViewing())return;JSONObject item=baseItem(title);JSONObject state=item.optJSONObject("state");if(state==null)state=new JSONObject();
             if(!videoId.equals(text(state,"video_id")))state.put("timeWatched",0).put("flaggedWatched",0);
             long total=state.optLong("timeWatched")+Math.max(0,watched);
@@ -103,8 +123,9 @@ public final class LumaApp extends Application {
             item.put("state",state).put("_mtime",now());queue(item,key);flush();
         }catch(Exception ignored){}});
     }
-    private JSONObject baseItem(Title t)throws Exception{JSONObject j=libraryItem(t.id);if(j==null)j=new JSONObject().put("_id",t.id).put("_ctime",now()).put("state",new JSONObject()).put("temp",true);
-        j.put("name",t.name).put("type",t.type).put("poster",t.poster).put("background",t.background).put("removed",false);return j;}
+    private JSONObject baseItem(Title t)throws Exception{
+        return t.libraryRecord(libraryItem(t.id),now());
+    }
     private void queue(JSONObject item,String key)throws Exception{synchronized(libraryLock){if(!connected()||!key.equals(authKey))return;library.put(text(item,"_id"),item);pending.put(text(item,"_id"),item);saveLibrary();}}
     public void flush(){
         synchronized(flushLock){String key=authKey;if(key.isEmpty())return;Map<String,JSONObject> copy;

@@ -2,6 +2,9 @@ package tv.luma;
 
 import org.json.*;
 import java.util.*;
+import java.time.*;
+import java.time.format.DateTimeFormatter;
+import java.time.format.DateTimeParseException;
 import java.util.regex.Pattern;
 
 /** Protocol records are independent of Android so the wire contracts can be tested. */
@@ -12,6 +15,19 @@ public final class Models {
     private static final Pattern IMDB_RATING=Pattern.compile("(?:[1-9](?:\\.\\d)?|10(?:\\.0)?)");
     private static final Pattern IMDB_ID=Pattern.compile("tt[0-9]+");
     public static boolean liveType(String type){return LIVE_TYPES.contains(type.toLowerCase(Locale.ROOT));}
+    static boolean onDemand(String type){
+        return "movie".equalsIgnoreCase(type)||"series".equalsIgnoreCase(type);
+    }
+    static boolean inProgress(JSONObject item){
+        if(item.optBoolean("removed"))return false;
+        JSONObject state=item.optJSONObject("state");
+        if(state==null)return false;
+        long position=state.optLong("timeOffset"),duration=state.optLong("duration");
+        return position>0&&(duration<=0||position<duration*.95);
+    }
+    static boolean continueWatching(JSONObject item){
+        return onDemand(text(item,"type"))&&inProgress(item);
+    }
     public static String text(JSONObject o, String key) {
         String value = o.optString(key, "");
         return "null".equals(value) ? "" : value;
@@ -84,6 +100,14 @@ public final class Models {
         public final JSONObject json;
         public final String id,type,name,poster,background,description,year;
         public Title(JSONObject json){this.json=json;String raw=text(json,"id");id=raw.isEmpty()?text(json,"_id"):raw;type=text(json,"type").isEmpty()?"movie":text(json,"type");name=text(json,"name");poster=text(json,"poster");background=text(json,"background");description=text(json,"description");year=text(json,"releaseInfo");}
+        JSONObject libraryRecord(JSONObject item,String created) throws JSONException {
+            if(item==null)item=new JSONObject().put("_id",id).put("_ctime",created)
+                    .put("state",new JSONObject()).put("temp",true);
+            // Resuming a removed title creates history only. Saving is an explicit action.
+            if(item.optBoolean("removed"))item.put("temp",true);
+            return item.put("name",name).put("type",type).put("poster",poster)
+                    .put("background",background).put("removed",false);
+        }
         public String posterShape(){String shape=text(json,"posterShape").toLowerCase(Locale.ROOT);return liveType(type)?"landscape":Arrays.asList("square","landscape").contains(shape)?shape:"poster";}
         public String landscapeArtwork(){
             String landscape=text(json,"landscapePoster");
@@ -104,7 +128,17 @@ public final class Models {
         public final int season,episode;
         public final JSONObject json;
         public Video(JSONObject j){json=j;id=text(j,"id");name=text(j,"title").isEmpty()?text(j,"name"):text(j,"title");season=j.optInt("season");episode=j.optInt("episode");released=text(j,"released");}
-        public boolean isFuture(){try{java.text.SimpleDateFormat f=new java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss",Locale.US);f.setTimeZone(TimeZone.getTimeZone("UTC"));return !released.isEmpty() && f.parse(released).getTime()>System.currentTimeMillis();}catch(Exception e){return false;}}
+        public boolean isFuture(){return isFuture(Instant.now());}
+        boolean isFuture(Instant at){
+            if(released.isEmpty())return false;
+            try{
+                if(released.length()==10)return LocalDate.parse(released)
+                        .atStartOfDay(ZoneOffset.UTC).toInstant().isAfter(at);
+                java.time.temporal.TemporalAccessor time=DateTimeFormatter.ISO_DATE_TIME.parse(released);
+                ZoneOffset offset=time.query(java.time.temporal.TemporalQueries.offset());
+                return LocalDateTime.from(time).toInstant(offset==null?ZoneOffset.UTC:offset).isAfter(at);
+            }catch(DateTimeParseException invalid){return false;}
+        }
     }
     public static final class Stream {
         public final JSONObject json;

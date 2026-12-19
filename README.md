@@ -1,8 +1,14 @@
 # Luma TV
 
-Luma TV **0.9.0** is a native Android TV client with Stremio QR pairing and D-pad navigation. It supports Android 8.0 and later.
+Luma TV **0.9.1** is a native Android TV client with Stremio QR pairing and D-pad navigation. It supports Android 8.0 and later.
 
 [Previous release · 0.8.1](https://github.com/TheKingsFather/luma-tv/releases/download/v0.8.1/Luma-TV-0.8.1.apk) · [Source](https://github.com/TheKingsFather/luma-tv)
+
+## Fixes in 0.9.1
+
+- Home and Library → Continue watching show only movies and series. Open Live → Continue watching to tune back into a recently watched channel at the live edge. Only channels available in the loaded guide appear.
+- Play restarts a finished video. If the next episode has no source, controls for the current video keep working.
+- Episode availability respects date-only releases and time zone offsets. Playing a removed title no longer saves it back to your library.
 
 ## New in 0.9.0
 

@@ -64,7 +64,7 @@ public final class PosterCard extends FrameLayout {
         LumaApp app=(LumaApp)g.activity.getApplication();
         JSONObject item=app.libraryItem(title.id);
         JSONObject state=item==null?null:item.optJSONObject("state");
-        progress=PosterInfo.progress(state!=null?state:title.json.optJSONObject("state"));
+        progress=Models.liveType(title.type)?0:PosterInfo.progress(state!=null?state:title.json.optJSONObject("state"));
         String format=PosterInfo.formats(title.json);
         if(progress==1f||!format.isEmpty()){
             String seen=progress==1f?("series".equals(title.type)?"✓ Ep":"✓"):"";

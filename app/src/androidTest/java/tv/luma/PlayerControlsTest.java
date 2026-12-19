@@ -81,5 +81,28 @@ public class PlayerControlsTest {
         onMain(()->{assertEquals(0f,controls().getAlpha(),0f);List<?> dialogs=(List<?>)field(panel(),"dialogs");Dialog dialog=(Dialog)dialogs.get(dialogs.size()-1);assertTrue(dialog.isShowing());dialog.dismiss();});
         waitForHidden();
     }
+    @Test public void failedNextKeepsControlsAndEndedVideoReplays()throws Exception{
+        JSONArray videos=new JSONArray().put(new JSONObject().put("id","one").put("episode",1))
+                .put(new JSONObject().put("id","two").put("episode",2));
+        Title series=new Title(new JSONObject().put("id","series").put("type","series").put("videos",videos));
+        Stream local=new Stream(new JSONObject().put("url",clip.toURI().toString()),"Fixture");
+        onMain(()->activity.play(series,"one",Collections.singletonList(local),0));
+        waitFor(()->engine().isPlaying(),15000,"Series did not start");
+        onMain(()->{
+            engine().setRepeatMode(Player.REPEAT_MODE_ONE);
+            find(controls(),"Next  →").performClick();
+        });
+        waitFor(()->((View)field(panel(),"status")).getVisibility()==View.GONE,5000,"Lookup did not finish");
+        onMain(()->engine().pause());
+        waitFor(()->find(controls(),"▶  Play")!=null,2000,"Pause label did not update");
+        onMain(()->{
+            engine().setRepeatMode(Player.REPEAT_MODE_OFF);
+            engine().seekTo(engine().getDuration());
+            engine().play();
+        });
+        waitFor(()->engine().getPlaybackState()==Player.STATE_ENDED,5000,"Clip did not end");
+        key(KeyEvent.KEYCODE_MEDIA_PLAY);
+        waitFor(()->engine().isPlaying(),4000,"Play did not restart the ended clip");
+    }
     private static View find(View view,String text){if(view instanceof TextView&&text.contentEquals(((TextView)view).getText()))return view;if(view instanceof ViewGroup){ViewGroup group=(ViewGroup)view;for(int n=0;n<group.getChildCount();n++){View match=find(group.getChildAt(n),text);if(match!=null)return match;}}return null;}
 }

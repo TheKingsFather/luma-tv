@@ -54,15 +54,17 @@ public final class PlayerPanel {
     private boolean countedLive,upNextLoaded,stopped;
     private Format shownFormat;
     private SeekBar seek;private int sourceIndex,serial=0,episodeCount=0;private boolean started,controlsVisible=true,dialogOpen,stopAtEnd=false,changingSource;
+    // Looking up a successor must not invalidate the current ExoPlayer listener.
+    private int episodeLookup;
     private int sleepChoice;
     private long watchedSinceSync,lastSample,lastPosition,sleepAt;
     private boolean privateSession,subtitleLoading;
     private View pendingSubtitlePage;
     private String externalSub="";private final List<JSONObject> addonSubtitles=new ArrayList<>();
     private final Runnable hide=()->showControls(false);
-    private final Runnable watchdog=()->{if(player!=null&&player.getPlaybackState()==Player.STATE_BUFFERING)failover();};
+    private final Runnable watchdog=()->{if(!stopped&&player!=null&&player.getPlaybackState()==Player.STATE_BUFFERING)failover();};
     private final Runnable ticker=new Runnable(){@Override public void run(){if(player==null)return;long now=SystemClock.elapsedRealtime();long pos=player.getCurrentPosition(),duration=player.getDuration();
-        if(!privateSession&&player.isPlaying()&&lastSample>0){long delta=pos-lastPosition;if(delta>0&&delta<3000)watchedSinceSync+=delta;}
+        if(!privateSession&&!liveType(request.title.type)&&player.isPlaying()&&lastSample>0){long delta=pos-lastPosition;if(delta>0&&delta<3000)watchedSinceSync+=delta;}
         lastPosition=pos;lastSample=now;
         if(duration>0){
             timeLabel.setText(clock(pos));
@@ -72,13 +74,13 @@ public final class PlayerPanel {
         }
         updateOverlays(pos,duration);
         if(watchedSinceSync>=15000)sync(false);
-        if(sleepAt>0&&now>=sleepAt){sleepAt=0;sleepChoice=0;player.pause();showControls(true);g.notice("Sleep timer finished");}
+        if(sleepAt>0&&now>=sleepAt){episodeLookup++;backgroundWasPlaying=false;status.setVisibility(View.GONE);sleepAt=0;sleepChoice=0;player.pause();showControls(true);g.notice("Sleep timer finished");}
         handler.postDelayed(this,1000);
     }};
     public PlayerPanel(MainActivity activity,Title title,String id,List<Stream> streams,int index){
         this.activity=activity;app=(LumaApp)activity.getApplication();request=new PlayerActivity.Request(title,id,streams,index);app.playback=request;g=activity.glass();sourceIndex=index;
         privateSession=app.privateViewing();
-        build();prepare(app.resume(title.id,id));prefetchSubtitles();handler.post(ticker);
+        build();prepare(liveType(title.type)?C.TIME_UNSET:app.resume(title.id,id));prefetchSubtitles();handler.post(ticker);
     }
     public void setMini(boolean value){
         if(value&&menu!=null)menu.dismiss();
@@ -105,7 +107,7 @@ public final class PlayerPanel {
         buildTransport();
         buildUpNext();
         miniBar=new FrameLayout(activity);g.material(miniBar,18);FrameLayout.LayoutParams bar=new FrameLayout.LayoutParams(-1,g.u(48));bar.gravity=Gravity.BOTTOM;root.addView(miniBar,bar);miniBar.setVisibility(View.GONE);
-        miniPlay=g.button("Ⅱ",false,()->{if(player!=null)player.setPlayWhenReady(!player.getPlayWhenReady());});miniPlay.setPadding(0,0,0,0);miniPlay.setContentDescription("Pause or resume");g.at(miniBar,miniPlay,50,40,6,4);
+        miniPlay=g.button("Ⅱ",false,()->{playbackKey(KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE);});miniPlay.setPadding(0,0,0,0);miniPlay.setContentDescription("Pause or resume");g.at(miniBar,miniPlay,50,40,6,4);
         TextView rewind=g.button("−10",false,()->seekBy(-10000));rewind.setPadding(0,0,0,0);g.at(miniBar,rewind,54,40,62,4);
         TextView forward=g.button("+10",false,()->seekBy(10000));forward.setPadding(0,0,0,0);g.at(miniBar,forward,54,40,122,4);
         TextView mute=g.button("Mute",false,()->{if(player!=null){boolean muted=player.getVolume()>0;player.setVolume(muted?0:1);((TextView)miniBar.findViewWithTag("mute")).setText(muted?"Sound":"Mute");}});mute.setTag("mute");mute.setPadding(0,0,0,0);g.at(miniBar,mute,62,40,182,4);
@@ -178,7 +180,7 @@ public final class PlayerPanel {
         TextView back=transportButton("←","Back to title",false,this::finish,56,48);
         TextView rewind=transportButton("−10","Back 10 seconds",false,()->seekBy(-10000),114,62);
         playButton=transportButton("Ⅱ  Pause",null,true,()->{
-            if(player!=null){player.setPlayWhenReady(!player.getPlayWhenReady());delayHide();}
+            playbackKey(KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE);delayHide();
         },186,130);
         TextView forward=transportButton("+10","Forward 10 seconds",false,()->seekBy(10000),326,62);
         TextView sources=transportButton("Sources",null,false,this::sourceMenu,408,120);
@@ -230,7 +232,7 @@ public final class PlayerPanel {
         prepare(player==null?0:player.getCurrentPosition(),play);
     }
     private void prepare(long position,boolean play){
-        if(isFinishing())return;int token=++serial;changingSource=true;handler.removeCallbacks(hide);
+        if(isFinishing())return;int token=++serial;episodeLookup++;handler.removeCallbacks(watchdog);changingSource=true;handler.removeCallbacks(hide);
         if(player!=null){video.setPlayer(null);player.release();player=null;}
         scrubber.clear();
         shownFormat=null;
@@ -288,7 +290,14 @@ public final class PlayerPanel {
             MediaSource subtitle=new SingleSampleMediaSource.Factory(subtitles).createMediaSource(item.build().localConfiguration.subtitleConfigurations.get(0),C.TIME_UNSET);
             media=new MergingMediaSource(media,subtitle);
         }
-        player.setMediaSource(media);player.seekTo(Math.max(0,position));player.prepare();player.setPlayWhenReady(play);lastSample=0;lastPosition=position;
+        player.setMediaSource(media);
+        // A live channel should tune to the live edge, not the start of its DVR window.
+        if(position!=C.TIME_UNSET)player.seekTo(Math.max(0,position));
+        player.prepare();
+        if(stopped)backgroundWasPlaying=play;
+        player.setPlayWhenReady(play&&!stopped);
+        lastSample=0;
+        lastPosition=position;
     }
     private void failover(){
         spinner.setVisibility(View.GONE);
@@ -456,7 +465,57 @@ public final class PlayerPanel {
     private Video nextVideo(){List<Video> videos=request.title.videos();for(int i=0;i<videos.size()-1;i++)if(videos.get(i).id.equals(request.videoId)){for(int j=i+1;j<videos.size();j++)if(!videos.get(j).isFuture())return videos.get(j);break;}return null;}
     private void nextEpisode(boolean automatic){Video next=nextVideo();if(next==null){g.notice("You’re all caught up");return;}
         if(automatic&&episodeCount>=2){show(new GlassDialog(g,"Still watching?","Your next episode is ready when you are.").action("Back to title",false,this::finish,false).action("Keep watching",true,()->{episodeCount=0;nextEpisode(false);},true));return;}
-        status.setText("Finding the next episode…");status.setVisibility(View.VISIBLE);final int token=++serial;Title title=request.title;app.io.execute(()->{try{StreamResult result=app.api.streams(app.addons,title,next.id,next.json.optJSONArray("streams"));handler.post(()->{if(isFinishing()||token!=serial)return;if(result.streams.isEmpty()){status.setText("No source for the next episode. Try it from the title page.");showControls(true);return;}sync(false);request=new PlayerActivity.Request(title,next.id,result.streams,0);app.playback=request;sourceIndex=0;episodeCount++;watchedSinceSync=0;externalSub="";addonSubtitles.clear();subtitleLoading=false;pendingSubtitlePage=null;privateSession=app.privateViewing();titleLabel.setText(title.name+" · S"+next.season+" E"+next.episode);prepare(app.resume(title.id,next.id));prefetchSubtitles();});}catch(Exception e){handler.post(()->{if(token==serial&&!isFinishing()){status.setText(StremioClient.readable(e));showControls(true);}});}});
+        status.setText("Finding the next episode…");
+        status.setVisibility(View.VISIBLE);
+        int token=++episodeLookup;
+        Title title=request.title;
+        app.io.execute(()->{
+            try{
+                StreamResult result=app.api.streams(app.addons,title,next.id,next.json.optJSONArray("streams"));
+                handler.post(()->{
+                    if(isFinishing()||token!=episodeLookup)return;
+                    if(result.streams.isEmpty()){
+                        episodeError("No source for the next episode. Try it from the title page.");
+                        return;
+                    }
+                    sync(false);
+                    request=new PlayerActivity.Request(title,next.id,result.streams,0);
+                    app.playback=request;
+                    sourceIndex=0;
+                    episodeCount++;
+                    watchedSinceSync=0;
+                    externalSub="";
+                    addonSubtitles.clear();
+                    subtitleLoading=false;
+                    pendingSubtitlePage=null;
+                    privateSession=app.privateViewing();
+                    titleLabel.setText(title.name+" · S"+next.season+" E"+next.episode);
+                    prepare(app.resume(title.id,next.id));
+                    prefetchSubtitles();
+                });
+            }catch(Exception e){
+                handler.post(()->{
+                    if(token==episodeLookup&&!isFinishing())episodeError(StremioClient.readable(e));
+                });
+            }
+        });
+    }
+    private void episodeError(String message){
+        status.setVisibility(View.GONE);
+        g.notice(message);
+        showControls(true);
+    }
+    private void playbackKey(int code){
+        if(player==null)return;
+        boolean ended=player.getPlaybackState()==Player.STATE_ENDED;
+        boolean play=code==KeyEvent.KEYCODE_MEDIA_PLAY||
+                (code==KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE&&(ended||!player.getPlayWhenReady()));
+        if(play&&ended){
+            episodeLookup++;
+            status.setVisibility(View.GONE);
+            player.seekTo(0);
+        }
+        player.setPlayWhenReady(play);
     }
     void makePrivate(){privateSession=true;watchedSinceSync=0;}
     private void sync(boolean ended){if(player==null||request==null||privateSession)return;app.progress(request.title,request.videoId,player.getCurrentPosition(),player.getDuration(),watchedSinceSync,ended);watchedSinceSync=0;}
@@ -464,7 +523,7 @@ public final class PlayerPanel {
     private void delayHide(){handler.removeCallbacks(hide);if(isFinishing())return;if(!mini&&controlsVisible&&!dialogOpen&&player!=null&&player.isPlaying())handler.postDelayed(hide,6000);}
     public boolean dispatchKeyEvent(KeyEvent event){if(event.getAction()!=KeyEvent.ACTION_DOWN)return false;int code=event.getKeyCode();if(dialogOpen)return false;
         if(code==KeyEvent.KEYCODE_P||code==KeyEvent.KEYCODE_WINDOW){if(mini)activity.restorePlayer();else activity.miniPlayer();return true;}
-        if(code==KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE||code==KeyEvent.KEYCODE_MEDIA_PLAY||code==KeyEvent.KEYCODE_MEDIA_PAUSE){if(player!=null){player.setPlayWhenReady(code==KeyEvent.KEYCODE_MEDIA_PLAY||code==KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE&&!player.getPlayWhenReady());showControls(true);}return true;}
+        if(code==KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE||code==KeyEvent.KEYCODE_MEDIA_PLAY||code==KeyEvent.KEYCODE_MEDIA_PAUSE){if(player!=null){playbackKey(code);showControls(true);}return true;}
         if(mini)return false;
         if(!controlsVisible){if(code==KeyEvent.KEYCODE_DPAD_LEFT||code==KeyEvent.KEYCODE_DPAD_RIGHT){if(player!=null)seekBy(code==KeyEvent.KEYCODE_DPAD_LEFT?-10000:10000);showControls(true);return true;}if(code==KeyEvent.KEYCODE_DPAD_CENTER||code==KeyEvent.KEYCODE_DPAD_UP||code==KeyEvent.KEYCODE_DPAD_DOWN||code==KeyEvent.KEYCODE_ENTER){showControls(true);return true;}}
         delayHide();return false;
