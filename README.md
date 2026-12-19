@@ -2,7 +2,9 @@
 
 Luma TV **0.9.1** is a native Android TV client with Stremio QR pairing and D-pad navigation. It supports Android 8.0 and later.
 
-[Previous release · 0.8.1](https://github.com/TheKingsFather/luma-tv/releases/download/v0.8.1/Luma-TV-0.8.1.apk) · [Source](https://github.com/TheKingsFather/luma-tv)
+[Main APK · 0.9.1](https://github.com/TheKingsFather/luma-tv/releases/download/v0.9.1/Luma-TV-0.9.1.apk) · [Preview APK · 0.9.1](https://github.com/TheKingsFather/luma-tv/releases/download/v0.9.1/Luma-TV-Preview-0.9.1.apk) · [Release notes and checksums](https://github.com/TheKingsFather/luma-tv/releases/tag/v0.9.1)
+
+**Using 0.8.0 or 0.8.1?** Install the preview alongside your current app to keep its settings and pairing. The preview needs its own sign-in. The main APK uses a different signing certificate from those releases, so Android cannot update them in place.
 
 ## Fixes in 0.9.1
 
@@ -39,7 +41,7 @@ Open **Settings → Privacy** to choose which add-ons receive searches, turn off
 
 The main app uses `tv.luma.debug` with debugging disabled. The separate preview uses `tv.luma.preview`.
 
-**Signing change for 0.9.0** — The new sideload build uses a different certificate from 0.8.0 and 0.8.1. Android cannot install it over those versions. Removing the old main app clears its local settings and pairing. Only proceed if you are ready to pair again. Future in-place updates need the same signing key as the installed build.
+**Signing change since 0.9.0** — The 0.9.1 main build uses a different certificate from 0.8.0 and 0.8.1. Android cannot install it over those versions. Removing the old main app clears its local settings and pairing. Only proceed if you are ready to pair again. Future in-place updates need the same signing key as the installed build.
 
 Choose **Settings → Check for app updates** to check the latest published stable
 GitHub Release. A newer release offers a download with progress and cancellation,
