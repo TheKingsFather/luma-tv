@@ -47,12 +47,14 @@ public final class PlayerPanel {
     private FrameLayout root,controls;private TextView titleLabel,status,timeLabel,endTimeLabel,playButton,sourceLabel;
     private PlayerScrubber scrubber;
     private ProgressBar spinner;
-    private TextView stats,upNextTime,upNextTitle;
+    private TextView upNextTime,upNextTitle,miniMute;
+    private SeekBar volume;
+    private int lastVolume=100;
     private FrameLayout upNext;
     private ImageView upNextArt;
     private Video upcoming;
     private boolean countedLive,upNextLoaded,stopped;
-    private Format shownFormat;
+
     private SeekBar seek;private int sourceIndex,serial=0,episodeCount=0;private boolean started,controlsVisible=true,dialogOpen,stopAtEnd=false,changingSource;
     // Looking up a successor must not invalidate the current ExoPlayer listener.
     private int episodeLookup;
@@ -110,7 +112,8 @@ public final class PlayerPanel {
         miniPlay=g.button("Ⅱ",false,()->{playbackKey(KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE);});miniPlay.setPadding(0,0,0,0);miniPlay.setContentDescription("Pause or resume");g.at(miniBar,miniPlay,50,40,6,4);
         TextView rewind=g.button("−10",false,()->seekBy(-10000));rewind.setPadding(0,0,0,0);g.at(miniBar,rewind,54,40,62,4);
         TextView forward=g.button("+10",false,()->seekBy(10000));forward.setPadding(0,0,0,0);g.at(miniBar,forward,54,40,122,4);
-        TextView mute=g.button("Mute",false,()->{if(player!=null){boolean muted=player.getVolume()>0;player.setVolume(muted?0:1);((TextView)miniBar.findViewWithTag("mute")).setText(muted?"Sound":"Mute");}});mute.setTag("mute");mute.setPadding(0,0,0,0);g.at(miniBar,mute,62,40,182,4);
+        miniMute=g.button("Mute",false,this::toggleMute);
+        miniMute.setPadding(0,0,0,0);g.at(miniBar,miniMute,62,40,182,4);
         miniQuality=resolutionBadge(12,"luma.resolution.mini");g.at(miniBar,miniQuality,68,40,250,4);
         TextView restore=g.button("↗",false,activity::restorePlayer);restore.setPadding(0,0,0,0);restore.setContentDescription("Restore full player");g.at(miniBar,restore,40,40,324,4);
         TextView close=g.button("×",false,this::finish);close.setPadding(0,0,0,0);close.setContentDescription("Stop mini player");g.at(miniBar,close,40,40,370,4);
@@ -120,40 +123,37 @@ public final class PlayerPanel {
         controls=new FrameLayout(activity);
         controls.setTag("luma.player.transport");
         controls.setClipChildren(false);
-        FrameLayout.LayoutParams panel=new FrameLayout.LayoutParams(-1,g.u(246),Gravity.BOTTOM);
-        panel.bottomMargin=g.u(22);
+        FrameLayout.LayoutParams panel=new FrameLayout.LayoutParams(g.u(960),g.u(144),Gravity.BOTTOM|Gravity.CENTER_HORIZONTAL);
+        panel.bottomMargin=g.u(26);
         root.addView(controls,panel);
-        View deck=new View(activity);
         GradientDrawable surface=new GradientDrawable(GradientDrawable.Orientation.TL_BR,
-                new int[]{0xec101421,0xde000000|(g.theme().surface[0]&0xffffff),0xea090d18});
-        surface.setCornerRadius(g.u(32));
-        surface.setStroke(Math.max(1,g.u(1)),0x59ffffff);
-        deck.setBackground(surface);
-        g.at(controls,deck,1232,238,24,8);
-        stats=g.text("",14,g.accent(),true);
-        stats.setSingleLine();
-        stats.setGravity(Gravity.END|Gravity.CENTER_VERTICAL);
-        g.at(controls,stats,386,26,734,78);
+                new int[]{0xee04101d,0xe610202d,0xee030d18});
+        surface.setCornerRadius(g.u(25));
+        surface.setStroke(Math.max(1,g.u(1)),0x45b8d9ed);
+        controls.setBackground(surface);
+        controls.setElevation(g.u(6));
 
         String title=request.title.name;
         for(Video video:request.title.videos()){
             if(video.id.equals(request.videoId)){title+="  ·  S"+video.season+" E"+video.episode;break;}
         }
-        titleLabel=g.text(title,30,Glass.WHITE,true);
-        titleLabel.setSingleLine(true);titleLabel.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        g.at(controls,titleLabel,1050,39,56,28);
-        sourceLabel=g.text("",14,Glass.MUTED,false);
-        sourceLabel.setSingleLine(true);sourceLabel.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        g.at(controls,sourceLabel,652,25,57,78);
-        qualityLabel=resolutionBadge(15,"luma.resolution.full");
-        g.material(qualityLabel,11);
-        g.at(controls,qualityLabel,84,33,1139,57);
+        titleLabel=transportLabel(title,18,Glass.WHITE,Gravity.START);
+        g.at(controls,titleLabel,380,30,24,12);
+        sourceLabel=transportLabel("",14,Glass.MUTED,Gravity.START);
+        g.at(controls,sourceLabel,362,30,418,12);
+        qualityLabel=resolutionBadge(14,"luma.resolution.full");
+        GradientDrawable badge=new GradientDrawable();
+        badge.setColor(0x302fcba9);badge.setCornerRadius(g.u(10));
+        qualityLabel.setBackground(badge);
+        g.at(controls,qualityLabel,74,26,792,14);
+        TextView brand=transportLabel("LUMA",12,Glass.MUTED,Gravity.END);
+        brand.setLetterSpacing(.22f);
+        g.at(controls,brand,62,30,874,12);
 
-        timeLabel=g.text("00:00",14,Glass.WHITE,true);
-        endTimeLabel=g.text("--:--",14,Glass.MUTED,false);
-        endTimeLabel.setGravity(Gravity.END);
-        g.at(controls,timeLabel,170,20,57,116);
-        g.at(controls,endTimeLabel,170,20,1053,116);
+        timeLabel=transportLabel("00:00",14,Glass.WHITE,Gravity.START);
+        endTimeLabel=transportLabel("--:--",14,Glass.WHITE,Gravity.END);
+        g.at(controls,timeLabel,74,40,24,41);
+        g.at(controls,endTimeLabel,74,40,862,41);
 
         seek=new SeekBar(activity);
         seek.setId(View.generateViewId());
@@ -163,8 +163,10 @@ public final class PlayerPanel {
         seek.setProgressBackgroundTintList(android.content.res.ColorStateList.valueOf(0x609aa5bd));
         seek.setSecondaryProgressTintList(android.content.res.ColorStateList.valueOf(0xa09aa5bd));
         seek.setThumbTintList(android.content.res.ColorStateList.valueOf(g.accent()));
-        g.at(controls,seek,1192,33,44,135);
-        scrubber=new PlayerScrubber(g,controls,video,handler);
+        seek.setPadding(g.u(12),0,g.u(12),0);
+        seek.setFocusable(true);
+        g.at(controls,seek,792,40,84,41);
+        scrubber=new PlayerScrubber(g,controls,video,handler,seek);
         seek.setKeyProgressIncrement(5);
         seek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){
             public void onStartTrackingTouch(SeekBar bar){handler.removeCallbacks(hide);}
@@ -177,19 +179,38 @@ public final class PlayerPanel {
             }
         });
 
-        TextView back=transportButton("←","Back to title",false,this::finish,56,48);
-        TextView rewind=transportButton("−10","Back 10 seconds",false,()->seekBy(-10000),114,62);
+        TextView rewind=transportButton("−10s","Back 10 seconds",false,()->seekBy(-10000),22,62);
         playButton=transportButton("Ⅱ  Pause",null,true,()->{
             playbackKey(KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE);delayHide();
-        },186,130);
-        TextView forward=transportButton("+10","Forward 10 seconds",false,()->seekBy(10000),326,62);
-        TextView sources=transportButton("Sources",null,false,this::sourceMenu,408,120);
-        TextView audio=transportButton("Audio & subtitles",null,false,this::trackMenu,538,186);
-        TextView playback=transportButton("Playback",null,false,this::playbackMenu,734,130);
-        TextView next=transportButton("Next  →",null,false,()->nextEpisode(false),874,118);
-        TextView more=transportButton("More",null,false,this::moreMenu,1002,104);
+        },92,96);
+        TextView forward=transportButton("+10s","Forward 10 seconds",false,()->seekBy(10000),196,62);
+        TextView audio=transportButton("Audio & subtitles",null,false,this::trackMenu,266,164);
+        TextView sources=transportButton("Sources",null,false,this::sourceMenu,450,94);
+        TextView playback=transportButton("Playback",null,false,this::playbackMenu,552,100);
+        TextView next=transportButton("Next  →","Next episode",false,()->nextEpisode(false),660,84);
+        TextView more=transportButton("More","More options",false,this::moreMenu,752,76);
+        volume=new SeekBar(activity);
+        volume.setId(View.generateViewId());
+        volume.setFocusable(true);
+        volume.setContentDescription("Player volume");
+        volume.setMax(100);volume.setProgress(100);volume.setKeyProgressIncrement(5);
+        volume.setPadding(g.u(12),0,g.u(12),0);
+        volume.setProgressTintList(android.content.res.ColorStateList.valueOf(Glass.MINT));
+        volume.setThumbTintList(android.content.res.ColorStateList.valueOf(Glass.MINT));
+        volume.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){
+            public void onStartTrackingTouch(SeekBar bar){handler.removeCallbacks(hide);}
+            public void onStopTrackingTouch(SeekBar bar){delayHide();}
+            public void onProgressChanged(SeekBar bar,int value,boolean fromUser){
+                if(value>0)lastVolume=value;
+                if(player!=null)player.setVolume(value/100f);
+                miniMute.setText(value==0?"Sound":"Mute");
+            }
+        });
+        volume.setOnClickListener(v->toggleMute());
+        g.at(controls,transportLabel("Vol",13,Glass.MUTED,Gravity.CENTER),26,42,834,86);
+        g.at(controls,volume,84,42,860,86);
 
-        View[] buttons={back,rewind,playButton,forward,sources,audio,playback,next,more};
+        View[] buttons={rewind,playButton,forward,audio,sources,playback,next,more,volume};
         for(int n=0;n<buttons.length;n++){
             View button=buttons[n];
             button.setNextFocusLeftId(buttons[Math.max(0,n-1)].getId());
@@ -197,8 +218,20 @@ public final class PlayerPanel {
             button.setNextFocusUpId(seek.getId());
             button.setNextFocusDownId(button.getId());
         }
+        volume.setNextFocusDownId(more.getId());
         seek.setNextFocusUpId(seek.getId());
         seek.setNextFocusDownId(playButton.getId());
+    }
+
+    private void toggleMute(){
+        volume.setProgress(volume.getProgress()==0?lastVolume:0);
+    }
+
+    private TextView transportLabel(String label,int size,int color,int gravity){
+        TextView text=g.text(label,size,color,false);
+        text.setGravity(gravity|Gravity.CENTER_VERTICAL);
+        text.setSingleLine();text.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        return text;
     }
 
     private TextView transportButton(String label,String description,boolean primary,Runnable action,int x,int width){
@@ -207,13 +240,29 @@ public final class PlayerPanel {
         button.setPadding(0,0,0,0);
         button.setSingleLine(true);
         if(description!=null)button.setContentDescription(description);
-        g.at(controls,button,width,46,x,181);
+        button.setMinHeight(0);
+        button.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX,g.u(15));
+        button.setTypeface(android.graphics.Typeface.create("sans-serif-medium",android.graphics.Typeface.NORMAL));
+        styleTransport(button,primary,false);
+        button.setOnFocusChangeListener((v,focused)->styleTransport(button,primary,focused));
+        g.at(controls,button,width,42,x,86);
         return button;
     }
 
+    private void styleTransport(TextView button,boolean primary,boolean focused){
+        GradientDrawable fill=new GradientDrawable();
+        fill.setCornerRadius(g.u(21));
+        fill.setColor(primary?0xffcef7e9:focused?0xff345361:0x651e2d3b);
+        fill.setStroke(Math.max(1,g.u(focused?3:1)),focused?Color.WHITE:0x507f9bad);
+        button.setBackground(fill);
+        button.setScaleX(focused?1.04f:1f);button.setScaleY(focused?1.06f:1f);
+    }
+
     private void moreMenu(){
-        showMenu("Player options","",new String[]{"Mini player","Sleep timer"},-1,index->{
-            if(index==0)activity.miniPlayer();else sleepMenu();
+        Format format=player==null?null:player.getVideoFormat();
+        String info=format==null?"":PlayerReadout.stats(format.codecs,format.sampleMimeType,format.bitrate,format.frameRate);
+        showMenu("Player options",info,new String[]{"Mini player","Sleep timer","Back to title"},-1,index->{
+            if(index==0)activity.miniPlayer();else if(index==1)sleepMenu();else finish();
         });
     }
 
@@ -235,8 +284,8 @@ public final class PlayerPanel {
         if(isFinishing())return;int token=++serial;episodeLookup++;handler.removeCallbacks(watchdog);changingSource=true;handler.removeCallbacks(hide);
         if(player!=null){video.setPlayer(null);player.release();player=null;}
         scrubber.clear();
-        shownFormat=null;
-        stats.setText("");
+
+
         upNext.setVisibility(View.GONE);
         upNextLoaded=false;
         upcoming=liveType(request.title.type)?null:nextVideo();
@@ -253,7 +302,7 @@ public final class PlayerPanel {
             PlaybackHttp policy=new PlaybackHttp(stream.url,stream.headers,app.api.legacyVideo);
             data=()->new LumaHttpDataSource(policy::open);
         }
-        player=new ExoPlayer.Builder(activity).setMediaSourceFactory(new DefaultMediaSourceFactory(data)).build();player.setAudioAttributes(new AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(),true);player.setHandleAudioBecomingNoisy(true);video.setPlayer(player);applyPlaybackSpeed();
+        player=new ExoPlayer.Builder(activity).setMediaSourceFactory(new DefaultMediaSourceFactory(data)).build();player.setAudioAttributes(new AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(),true);player.setHandleAudioBecomingNoisy(true);player.setVolume(volume.getProgress()/100f);video.setPlayer(player);applyPlaybackSpeed();
         TrackSelectionParameters prefs=player.getTrackSelectionParameters().buildUpon().setPreferredAudioLanguage(app.settings.getString("audioLanguage","en")).setPreferredTextLanguage(app.settings.getString("subtitleLanguage","en")).setTrackTypeDisabled(C.TRACK_TYPE_TEXT,!app.settings.getBoolean("subtitles",true)).build();player.setTrackSelectionParameters(prefs);
         player.addListener(new Player.Listener(){
             @Override public void onPlaybackStateChanged(int state){if(token!=serial)return;
@@ -274,7 +323,7 @@ public final class PlayerPanel {
                     LiveGuide.watched(app,request.title);
                 }
                 if(!playing)upNext.setVisibility(View.GONE);
-                playButton.setText(playing?"Ⅱ  Pause":"▶  Play");if(miniPlay!=null)miniPlay.setText(playing?"Ⅱ":"▶");
+                playButton.setText(playing?"Ⅱ  Pause":"▶  Play");playButton.setContentDescription(playing?"Pause":"Play");if(miniPlay!=null)miniPlay.setText(playing?"Ⅱ":"▶");
                 delayHide();
             }
             @Override public void onPlayerError(PlaybackException error){if(token==serial){updateResolution(VideoSize.UNKNOWN);failover();}}
@@ -597,13 +646,6 @@ public final class PlayerPanel {
         upNext.setVisibility(View.GONE);
     }
     private void updateOverlays(long pos,long duration){
-        if(controlsVisible&&!dialogOpen){
-            Format format=player.getVideoFormat();
-            if(format!=shownFormat){
-                shownFormat=format;
-                stats.setText(format==null?"":PlayerReadout.stats(format.codecs,format.sampleMimeType,format.bitrate,format.frameRate));
-            }
-        }
         int seconds=PlayerReadout.countdown(duration>0?duration-pos:0,player.getPlaybackParameters().speed);
         boolean visible=duration>0&&seconds>0&&upcoming!=null&&!mini&&!stopped&&!stopAtEnd&&!dialogOpen&&episodeCount<2
                 &&player.isPlaying()&&app.settings.getBoolean("autoplay",true);

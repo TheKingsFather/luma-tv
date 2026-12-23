@@ -345,6 +345,9 @@ public class NavigationPlaybackTest {
             assertSame(transport,find(panel.view(),"Playback").getParent());
             assertSame(transport,find(panel.view(),"Sources").getParent());
             assertTrue(transport.getTop()>panel.view().getHeight()/2);
+            assertTrue(transport.getHeight()<=panel.view().getHeight()*.21f);
+            assertEquals(panel.view().getWidth()/2f,transport.getLeft()+transport.getWidth()/2f,1f);
+            assertTrue(seek.getLeft()>=((View)field(panel,"timeLabel")).getRight()-activity.glass().u(14));
             assertTrue(seek.getBottom()<=find(transport,"Playback").getTop());
         });
         i.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_UP);
@@ -352,6 +355,18 @@ public class NavigationPlaybackTest {
         i.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_DOWN);
         waitFor(()->((View)field(panel,"playButton")).hasFocus());
         capture("unified-player.png");
+        SeekBar volume=(SeekBar)field(panel,"volume");
+        onMain(()->assertTrue(find(transport,"More").requestFocus()));
+        i.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_RIGHT);
+        waitFor(volume::hasFocus);
+        i.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_LEFT);
+        waitFor(()->Math.abs(original.getVolume()-.95f)<.01f);
+        i.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_CENTER);
+        waitFor(()->original.getVolume()==0);
+        i.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_CENTER);
+        waitFor(()->Math.abs(original.getVolume()-.95f)<.01f);
+        i.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_DOWN);
+        waitFor(()->find(transport,"More").hasFocus());
         onMain(()->{
             find(transport,"More").performClick();
             assertEquals(activity.glass().u(400),playerDialog().getWindow().getAttributes().width);

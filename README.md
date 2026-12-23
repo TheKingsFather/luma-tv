@@ -6,6 +6,12 @@ Luma TV **0.9.1** is a native Android TV client with Stremio QR pairing and D-pa
 
 **Using 0.8.0 or 0.8.1?** Install the preview alongside your current app to keep its settings and pairing. The preview needs its own sign-in. The main APK uses a different signing certificate from those releases, so Android cannot update them in place.
 
+## Android TV player in 0.9.2
+
+- The floating bar puts the title, source, resolution and timeline above a single row of playback controls.
+- Press Up from the buttons to seek, then Down to return to Play. On Vol, use Left and Right to adjust player volume, OK to mute or restore sound, and Down to return to More.
+- Open More for stream details, mini player, sleep timer or Back to title. The remote volume keys still control TV audio.
+
 ## Fixes in 0.9.1
 
 - Home and Library → Continue watching show only movies and series. Open Live → Continue watching to tune back into a recently watched channel at the live edge. Only channels available in the loaded guide appear.

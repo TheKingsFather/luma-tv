@@ -14,6 +14,7 @@ import androidx.media3.ui.PlayerView;
 /** Seek thumbnails from the active decoder only. No second stream, disk cache or provider request. */
 @androidx.annotation.OptIn(markerClass = androidx.media3.common.util.UnstableApi.class)
 final class PlayerScrubber {
+    private final android.widget.SeekBar seek;
     private final FrameLayout bubble;
     private final ImageView still;
     private final TextView time;
@@ -24,7 +25,8 @@ final class PlayerScrubber {
     private boolean waiting;
     private final Runnable dismiss=this::clear;
 
-    PlayerScrubber(Glass g, FrameLayout controls, PlayerView video, Handler handler) {
+    PlayerScrubber(Glass g, FrameLayout controls, PlayerView video, Handler handler, android.widget.SeekBar seek) {
+        this.seek=seek;
         glass=g;
         main=handler;
         this.video=video;
@@ -37,14 +39,16 @@ final class PlayerScrubber {
         time.setGravity(Gravity.CENTER);
         time.setBackgroundColor(0xda0a0b12);
         g.at(bubble,time,196,28,0,84);
-        g.at(controls,bubble,196,112,0,-105);
+        g.at(controls,bubble,196,112,0,-122);
         bubble.setVisibility(View.GONE);
         bubble.setElevation(g.u(10));
     }
 
     void target(float fraction,String label) {
         clear();
-        bubble.setTranslationX(glass.u(Math.max(36,Math.min(1048,57+1166*fraction-98))));
+        float start=seek.getLeft()+seek.getPaddingLeft();
+        float track=seek.getWidth()-seek.getPaddingLeft()-seek.getPaddingRight();
+        bubble.setTranslationX(start+track*fraction-glass.u(98));
         time.setText(label);
         bubble.setVisibility(View.VISIBLE);
         waiting=true;
