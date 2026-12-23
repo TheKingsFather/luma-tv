@@ -1,0 +1,2 @@
+0aed75805711eb26daf724db6799f3c4ba766de0094ab7eedc5b2d09d0458835  Luma-TV-0.9.2.apk
+c7be2b6817c8ad52f0aa44212d0e5b6c525b0b3ba4e1acc8d4e4d1ec27efa216  Luma-TV-Preview-0.9.2.apk
