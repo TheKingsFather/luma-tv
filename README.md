@@ -1,8 +1,8 @@
 # Luma TV
 
-Luma TV **0.9.1** is a native Android TV client with Stremio QR pairing and D-pad navigation. It supports Android 8.0 and later.
+Luma TV **0.9.2** is a native Android TV client with Stremio QR pairing and D-pad navigation. It supports Android 8.0 and later.
 
-[Main APK · 0.9.1](https://github.com/TheKingsFather/luma-tv/releases/download/v0.9.1/Luma-TV-0.9.1.apk) · [Preview APK · 0.9.1](https://github.com/TheKingsFather/luma-tv/releases/download/v0.9.1/Luma-TV-Preview-0.9.1.apk) · [Release notes and checksums](https://github.com/TheKingsFather/luma-tv/releases/tag/v0.9.1)
+[Main APK · 0.9.2](https://github.com/TheKingsFather/luma-tv/releases/download/v0.9.2/Luma-TV-0.9.2.apk) · [Preview APK · 0.9.2](https://github.com/TheKingsFather/luma-tv/releases/download/v0.9.2/Luma-TV-Preview-0.9.2.apk) · [Release notes and checksums](https://github.com/TheKingsFather/luma-tv/releases/tag/v0.9.2)
 
 **Using 0.8.0 or 0.8.1?** Install the preview alongside your current app to keep its settings and pairing. The preview needs its own sign-in. The main APK uses a different signing certificate from those releases, so Android cannot update them in place.
 
