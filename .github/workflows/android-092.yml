@@ -9,15 +9,16 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - name: Verify signed builds and publish the stable Android release
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: TheKingsFather/luma-tv
         run: |
           set -euo pipefail
-          for file in Luma-TV-0.9.2.apk Luma-TV-Preview-0.9.2.apk Luma-TV-0.9.2-SHA256SUMS.txt; do
-            gh api -H 'Accept: application/vnd.github.raw+json' "repos/$GH_REPO/contents/release-files/$file?ref=$GITHUB_SHA" > "$file"
-          done
+          cd release-files
           echo '3c381da875724c11f303a1b29fc65c47031a32970402a2e2d66aa5c8f1d2b1b9  Luma-TV-0.9.2-SHA256SUMS.txt' | sha256sum -c -
           sha256sum -c Luma-TV-0.9.2-SHA256SUMS.txt
           gh release create v0.9.2 --target 2f854a7b7a350c75fa232e9a6b16838c8bb796cf --draft --title 'Luma TV 0.9.2 for Android TV' --notes 'The compact floating player puts the timeline, source, resolution and controls together. Press Up to seek and Down to return to Play. On Vol, use Left and Right to adjust volume, OK to mute or restore sound, and Down to return to More.
