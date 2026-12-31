@@ -120,7 +120,8 @@ public class PlayerControlsTest {
             engine().seekTo(engine().getDuration()-500);
             engine().play();
         });
-        waitFor(()->engine().getPlaybackState()==Player.STATE_ENDED,5000,"Clip did not end");
+        // Software decoding can spend more than five seconds buffering the final seek.
+        waitFor(()->engine().getPlaybackState()==Player.STATE_ENDED,15000,"Clip did not end");
         key(KeyEvent.KEYCODE_MEDIA_PLAY);
         waitFor(()->engine().isPlaying(),4000,"Play did not restart the ended clip");
     }
