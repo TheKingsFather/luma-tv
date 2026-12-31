@@ -147,7 +147,18 @@ public final class Glass {
     public void at(FrameLayout parent,View child,float w,float h,float x,float y){FrameLayout.LayoutParams p=new FrameLayout.LayoutParams(w<0?(int)w:u(w),h<0?(int)h:u(h));p.leftMargin=u(x);p.topMargin=u(y);parent.addView(child,p);}
     public void pad(View v,int horizontal,int vertical){v.setPadding(u(horizontal),u(vertical),u(horizontal),u(vertical));}
     public Drawable panel(int radius,boolean active){return new Material(u(radius),active,false);}
-    public Drawable surface(int radius){GradientDrawable base=new GradientDrawable(GradientDrawable.Orientation.TL_BR,theme.surface);base.setCornerRadius(u(radius));return new LayerDrawable(new Drawable[]{base,panel(radius,false)});}
+    /** The player bar and popup windows share one translucent navy surface. */
+    public Drawable surface(int radius){
+        GradientDrawable background=new GradientDrawable(GradientDrawable.Orientation.TL_BR,
+                new int[]{0xee04101d,0xe610202d,0xee030d18});
+        background.setCornerRadius(u(radius));
+        background.setStroke(Math.max(1,u(1)),0x45b8d9ed);
+        return background;
+    }
+    void overlay(View view,int radius){
+        view.setBackground(surface(radius));
+        view.setClipToOutline(true);
+    }
     Drawable heroShade(boolean bottom){
         return new GradientDrawable(){
             private Theme applied;

@@ -10,7 +10,12 @@ import static tv.luma.Models.*;
 final class Programme {
     private static final DateTimeFormatter TIME=DateTimeFormatter.ofPattern("HH:mm");
     final String now,next,art;
-    private Programme(JSONObject current,JSONObject upcoming){
+    final float progress;
+    private Programme(JSONObject current,JSONObject upcoming,long at){
+        long begin=current==null?0:start(current);
+        long end=current==null?0:time(current,"end","stop","endTime","endAt");
+        if(end==0&&upcoming!=null)end=start(upcoming);
+        progress=begin>0&&begin<=at&&at<end?(float)(at-begin)/(end-begin):-1f;
         now=label(current);
         next=label(upcoming);
         art=first(current,"thumbnail","image","background","poster");
@@ -61,6 +66,6 @@ final class Programme {
             }
             if(data==channel)break;
         }
-        return new Programme(current,next);
+        return new Programme(current,next,at);
     }
 }

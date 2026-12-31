@@ -5,6 +5,7 @@ import java.io.*;
 import java.net.*;
 import java.nio.charset.StandardCharsets;
 import java.util.*;
+import java.util.function.Consumer;
 import java.util.concurrent.*;
 import static tv.luma.Models.*;
 
@@ -88,11 +89,43 @@ public final class StremioClient {
         return titles(transport.read(resourceUrl(catalog.addon,"catalog",catalog.type,catalog.id,String.join("&",extras)),null).optJSONArray("metas"),catalog.type);
     }
     public List<Title> search(List<Addon> addons,String query) throws Exception {
+        return search(addons,query,null);
+    }
+
+    // Collect completions on the caller's worker. Only immutable batches cross to the UI.
+    private <T> void collect(List<Callable<List<T>>> calls,int seconds,java.util.function.BiConsumer<Integer,List<T>> receive) throws InterruptedException {
+        CompletionService<List<T>> queue=new ExecutorCompletionService<>(providers);
+        Map<Future<List<T>>,Integer> pending=new IdentityHashMap<>();
+        long deadline=System.nanoTime()+TimeUnit.SECONDS.toNanos(seconds);
+        try {
+            for(int i=0;i<calls.size();i++)pending.put(queue.submit(calls.get(i)),i);
+            while(!pending.isEmpty()){
+                Future<List<T>> f=queue.poll(Math.max(0,deadline-System.nanoTime()),TimeUnit.NANOSECONDS);
+                if(f==null)break;
+                int index=pending.remove(f);
+                List<T> result=null;
+                try{result=f.get();}catch(ExecutionException|CancellationException ignored){}
+                receive.accept(index,result);
+            }
+            for(int index:pending.values())receive.accept(index,null);
+        } finally {
+            for(Future<?> f:pending.keySet())f.cancel(true);
+        }
+    }
+
+    List<Title> search(List<Addon> addons,String query,Consumer<List<Title>> publish) throws Exception {
         List<Callable<List<Title>>> calls=new ArrayList<>();
         for(Catalog c:catalogs(addons))if(c.supportsExtra("search"))calls.add(()->titles(transport.read(resourceUrl(c.addon,"catalog",c.type,c.id,"search="+encode(query)),null).optJSONArray("metas"),c.type));
-        LinkedHashMap<String,Title> out=new LinkedHashMap<>();int success=0;
-        for(Future<List<Title>> future:providers.invokeAll(calls,18,TimeUnit.SECONDS))try{for(Title t:future.get())out.putIfAbsent(t.type+":"+t.id,t);success++;}catch(Exception ignored){}
-        if(!calls.isEmpty()&&success==0)throw new IOException("Search providers unavailable");
+        LinkedHashMap<String,Title> out=new LinkedHashMap<>();
+        boolean[] success={false};
+        collect(calls,18,(index,items)->{
+            if(items==null)return;
+            success[0]=true;
+            List<Title> fresh=new ArrayList<>();
+            for(Title t:items)if(out.putIfAbsent(t.type+":"+t.id,t)==null)fresh.add(t);
+            if(publish!=null&&!fresh.isEmpty())publish.accept(fresh);
+        });
+        if(!calls.isEmpty()&&!success[0])throw new IOException("Search providers unavailable");
         return new ArrayList<>(out.values());
     }
     public Title meta(List<Addon> addons,Title title) throws Exception {
@@ -107,16 +140,36 @@ public final class StremioClient {
         return meta==null?"":imdbRating(meta);
     }
     public StreamResult streams(List<Addon> addons,Title title,String videoId,JSONArray embedded) throws Exception {
+        return streams(addons,title,videoId,embedded,null);
+    }
+    StreamResult streams(List<Addon> addons,Title title,String videoId,JSONArray embedded,Consumer<List<Stream>> publish) throws Exception {
         List<Callable<List<JSONObject>>> calls=new ArrayList<>();List<String> names=new ArrayList<>();
         if(embedded!=null&&embedded.length()>0){calls.add(()->objects(embedded));names.add("Included source");}
         else for(Addon a:addons)if(a.supports("stream",title.type,videoId)){calls.add(()->objects(transport.read(resourceUrl(a,"stream",title.type,videoId,""),null).optJSONArray("streams")));names.add(a.name);}
-        StreamResult out=new StreamResult();List<Future<List<JSONObject>>> results=providers.invokeAll(calls,24,TimeUnit.SECONDS);Set<String> seen=new HashSet<>();
-        for(int i=0;i<results.size();i++)try{for(JSONObject j:results.get(i).get()){
-            Stream s=new Stream(j,names.get(i));if(s.playable()){
-                if(!NetworkPrivacy.validMediaAddress(s.url,legacyVideo)){out.blocked++;continue;}
-                if(seen.add(s.url+new JSONObject(s.headers)))out.streams.add(s);}
-            else if(!text(j,"infoHash").isEmpty())out.torrents++;else out.external++;
-        }}catch(Exception e){out.failedProviders++;}
+        StreamResult out=new StreamResult();
+        List<List<Stream>> ordered=new ArrayList<>(Collections.nCopies(calls.size(),null));
+        Set<String> seen=new HashSet<>();
+        collect(calls,24,(i,items)->{
+            if(items==null){out.failedProviders++;return;}
+            List<Stream> batch=new ArrayList<>();
+            for(JSONObject j:items){
+                Stream stream=new Stream(j,names.get(i));
+                if(stream.playable()){
+                    if(!NetworkPrivacy.validMediaAddress(stream.url,legacyVideo)){out.blocked++;continue;}
+                    batch.add(stream);
+                }else if(!text(j,"infoHash").isEmpty())out.torrents++;else out.external++;
+            }
+            ordered.set(i,batch);
+            if(publish!=null){
+                List<Stream> fresh=new ArrayList<>();
+                for(Stream stream:batch)if(seen.add(stream.url+new JSONObject(stream.headers)))fresh.add(stream);
+                if(!fresh.isEmpty())publish.accept(fresh);
+            }
+        });
+        // Manual selection retains the add-on order, regardless of network timing.
+        seen.clear();
+        for(List<Stream> batch:ordered)if(batch!=null)for(Stream stream:batch)
+            if(seen.add(stream.url+new JSONObject(stream.headers)))out.streams.add(stream);
         return out;
     }
     public List<JSONObject> subtitles(List<Addon> addons,String type,String id) throws Exception {

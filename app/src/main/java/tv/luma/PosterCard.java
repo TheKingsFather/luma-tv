@@ -66,9 +66,12 @@ public final class PosterCard extends FrameLayout {
         JSONObject state=item==null?null:item.optJSONObject("state");
         progress=Models.liveType(title.type)?0:PosterInfo.progress(state!=null?state:title.json.optJSONObject("state"));
         String format=PosterInfo.formats(title.json);
-        if(progress==1f||!format.isEmpty()){
-            String seen=progress==1f?("series".equals(title.type)?"✓ Ep":"✓"):"";
-            TextView badge=g.text((seen+"  "+format).trim(),12,g.accent(),true);
+        String remaining=Models.onDemand(title.type)&&!app.privateViewing()
+                ?PosterInfo.remaining(state!=null?state:title.json.optJSONObject("state")):"";
+        if(!remaining.isEmpty())setContentDescription(title.name+", "+remaining);
+        if(progress==1f||!format.isEmpty()||!remaining.isEmpty()){
+            String seen=progress==1f?("series".equals(title.type)?"✓ Ep":"✓"):remaining;
+            TextView badge=g.text(remaining.isEmpty()?(seen+"  "+format).trim():remaining,12,g.accent(),true);
             badge.setGravity(Gravity.CENTER);
             badge.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
             badge.setPadding(g.u(8),0,g.u(8),0);
@@ -86,12 +89,12 @@ public final class PosterCard extends FrameLayout {
         GradientDrawable focusRing=new GradientDrawable();
         focusRing.setColor(Color.TRANSPARENT);
         focusRing.setCornerRadius(g.u(14));
+        focusRing.setStroke(g.u(3),g.accent());
         focusRing.setAlpha(0);
         setForeground(focusRing);
 
         setOnClickListener(v->click.accept(this));
         setOnFocusChangeListener((v,hasFocus)->{
-            if(hasFocus)focusRing.setStroke(g.u(3),g.accent());
             focusRing.setAlpha(hasFocus?255:0);
             // Keep row geometry and pinned outline stationary while artwork zooms.
             float scale=hasFocus?1.045f:1f;

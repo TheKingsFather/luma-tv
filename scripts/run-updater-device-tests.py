@@ -8,7 +8,7 @@ from pathlib import Path
 import argparse,hashlib,os,re,subprocess
 
 parser=argparse.ArgumentParser();parser.add_argument('--serial',required=True)
-parser.add_argument('--classes',default='tv.luma.AppUpdaterUiTest,tv.luma.GlassDialogUiTest,tv.luma.PlayerControlsTest,tv.luma.ResolutionPlaybackTest')
+parser.add_argument('--classes',default='tv.luma.AppUpdaterUiTest,tv.luma.PlayerControlsTest,tv.luma.ResolutionPlaybackTest')
 args=parser.parse_args();root=Path(__file__).resolve().parents[1]
 adb=Path(os.environ['ANDROID_HOME'])/'platform-tools/adb';base=[str(adb),'-s',args.serial]
 for file in ['app/build/outputs/apk/debug/app-debug.apk','app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk']:

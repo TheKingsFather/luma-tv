@@ -31,6 +31,17 @@ public class AppUpdaterTest {
     private static AppUpdater.HttpTransport transport(List<Connection> opened,int[] statuses,String[] locations){
         return new AppUpdater.HttpTransport(url->{int n=opened.size();Connection c=new Connection(url,statuses[n],locations[n]);opened.add(c);return c;});
     }
+    @Test public void updateAssetsStayInTheirOwnPackage()throws Exception{
+        JSONObject metadata=release("1.0.1",APK);
+        JSONArray assets=metadata.getJSONArray("assets");
+        assertThrows(AppUpdater.UpdateException.class,()->AppUpdater.parse(metadata,"1.0.0",true));
+        assets.put(new JSONObject(assets.getJSONObject(0).toString())
+                .put("name","Luma-TV-Preview-1.0.1.apk").put("id",42));
+        assertEquals(42,AppUpdater.parse(metadata,"1.0.0",true).id);
+        assertEquals(41,AppUpdater.parse(metadata,"1.0.0",false).id);
+        assets.remove(0);
+        assertThrows(AppUpdater.UpdateException.class,()->AppUpdater.parse(metadata,"1.0.0",false));
+    }
     @Test public void versionsCompareNumerically()throws Exception{assertTrue(AppUpdater.compare("v0.10.0","0.9.9")>0);assertTrue(AppUpdater.compare("1.0.0","0.99.99")>0);assertEquals(0,AppUpdater.compare("v0.7.0","0.7.0"));}
     @Test public void malformedVersionsAreRejected(){for(String version:new String[]{"","0.7","1.2.3-rc1","01.2.3","1.2.3/../../x","999999999999999999999.0.0"})assertThrows(AppUpdater.UpdateException.class,()->AppUpdater.version(version));}
     @Test public void currentOlderDraftAndPrereleasesAreNotUpdates()throws Exception{

@@ -1,10 +1,84 @@
 # Luma TV
 
-Luma TV **0.9.2** is a native Android TV client with Stremio QR pairing and D-pad navigation. It supports Android 8.0 and later.
+Luma TV **1.0.0** is a native Android TV client with Stremio QR pairing and D-pad navigation. It supports Android 8.0 and later.
 
-[Main APK · 0.9.2](https://github.com/TheKingsFather/luma-tv/releases/download/v0.9.2/Luma-TV-0.9.2.apk) · [Preview APK · 0.9.2](https://github.com/TheKingsFather/luma-tv/releases/download/v0.9.2/Luma-TV-Preview-0.9.2.apk) · [Release notes and checksums](https://github.com/TheKingsFather/luma-tv/releases/tag/v0.9.2)
+Release downloads · [Main APK · 1.0.0](https://github.com/TheKingsFather/luma-tv/releases/download/v1.0.0/Luma-TV-1.0.0.apk) · [Preview APK · 1.0.0](https://github.com/TheKingsFather/luma-tv/releases/download/v1.0.0/Luma-TV-Preview-1.0.0.apk) · [Release notes and checksums](https://github.com/TheKingsFather/luma-tv/releases/tag/v1.0.0)
 
 **Using 0.8.0 or 0.8.1?** Install the preview alongside your current app to keep its settings and pairing. The preview needs its own sign-in. The main APK uses a different signing certificate from those releases, so Android cannot update them in place.
+
+## Android TV 1.0.0
+
+This release brings together the browsing, playback and Live TV changes since 0.9.2.
+
+- **Home** shows unfinished titles and saved picks. Hold OK on a Continue watching card to hide it on this TV while keeping your place.
+- **Playback** remembers a working source for each movie or episode. You can also choose a source manually and watch supported trailers inside Luma.
+- **Live TV** lets you browse while watching. Press Up with controls hidden for channels, Down for the guide, or open More → Channels to search, revisit recent channels or enter a number.
+- **Updates** now match the installed edition. Use the main APK to upgrade an existing main installation. Preview installs separately and requires its own pairing.
+
+## Android TV 0.9.8
+
+- Choose **Trailer** in the featured actions or title details. Press OK to pause or play, Left or Right to seek ten seconds, and Back to return. The embedded player uses YouTube. Some publishers restrict embedding.
+- After ten seconds of uninterrupted playback, Luma remembers a fingerprint of the working source per account and movie or episode on this TV. Automatic playback looks for a fresh match and falls back to available alternatives. Manual selection highlights the match. Private viewing skips source memory.
+- Hold OK on a **Continue watching** card and confirm **Remove**. This hides the title on this TV without clearing its position or changing the saved library. Playing it again outside private viewing restores eligibility.
+
+## Android TV 0.9.7
+
+On a paired TV, Home shows **Continue watching** in viewing order, most recent first, and **Watchlist** with newer saves first. Movies and Series filter both rows by type. Use **Reorder rows** to move them among your catalogs. Empty rows disappear. Private viewing hides these personal rows on all three tabs.
+
+Unfinished films and episodes with known durations show the time left on their cards and in the featured details for personal rows. The player stops updating the hidden timeline and refreshes it when you bring the controls back.
+
+## Android TV 0.9.6
+
+While watching Live TV, open **More → Channels** to reach the new controls. If your remote sends the Menu key to Luma, it opens the same toolbar. **Up** with the player controls hidden still opens the list on the current channel.
+
+- **Search** looks through the loaded channel names, channel numbers and available now and next listings on this device. Type with the TV keyboard or a phone remote. Choose Search on the keyboard or press Down to move to results. The search does not send your query to add-ons or save it.
+- **Recent** lists previously watched channels that are still available, with the newest first. It uses the existing account history and stays hidden in private viewing.
+- **123** opens a number pad. Choose digits to preview a channel name, then select **Watch** to switch. Use **Delete** to correct a digit. Remotes with physical number keys keep their original direct jump shortcut.
+
+Back returns to all channels from any of these tools. If the TV keyboard is open, Back closes the keyboard first. In the channel list, Left filters favourites and Right toggles a star.
+
+## Android TV 0.9.5
+
+Open Live to load your channels. The player numbers them in guide order and appends new arrivals so the numbers stay stable throughout a viewing session. The numbers can change when you reopen the player.
+
+| Remote | While watching Live TV |
+| --- | --- |
+| Up with controls hidden, or More → Channels | Browse the quick list while the current channel plays |
+| Right in the quick list | Add or remove a favourite |
+| Left in the quick list | Toggle between all channels and favourites |
+| Number keys, then OK or a short wait | Jump to the number shown in the list or guide |
+| Back during number entry | Cancel the jump |
+| Info | Show the channel banner again |
+| Down with controls hidden | Open the programme guide |
+| CH + / − | Cycle through loaded channels or just favourites |
+
+The five-second banner shows the available logo, current programme, progress and upcoming programme. Progress requires valid programme times.
+
+In **Settings → Live TV**, choose whether to resume the last channel on entry and whether CH + / − cycles only through favourites. Both options start off. The filter in the quick list only changes that list. To change channel surfing during playback, use **More → Surf favourites**.
+
+**Preload neighbouring links** starts on for connected accounts. After playback starts, Luma can ask add-ons for the previous and next channels' links. Links stay in memory for up to 45 seconds. No additional video is started. A channel may still need time to connect or buffer. Private viewing disables preloading and automatic resume. The manual source picker still applies when resuming.
+
+## Android TV 0.9.4
+
+- Open **Settings → Quality** to choose Auto, 4K, 1080p or 720p. Automatic playback gives a preferred source up to 1.25 seconds after the first link arrives. Adaptive playback uses the selected height as a ceiling when possible. Direct files can fall back to a different resolution.
+- After 10 seconds of uninterrupted series playback, Luma remembers an account-specific provider identifier for that show. Two failures lower a link’s priority for the current app session. Private viewing skips both types of history. **Sources** shows resolution, dynamic range, audio format and size when providers supply them.
+- Open **Live** to load channels. While watching, press **CH + / −** to switch, **Last** to return or **Guide** to see current and upcoming programmes. **Down** opens the guide when controls are hidden. Remotes without dedicated keys can use **More → Programme guide** or **Previous channel**. Channel switching starts automatically, even if you normally choose a source manually.
+- Live playback tries alternate links and makes up to two reconnection attempts when the last network source fails. The player checks stalled buffers sooner on live TV and when another link is available.
+- Open **Audio & subtitles → Subtitle settings** to shift captions up to five seconds earlier or later in 250 ms steps. Timing applies to the current video. Text size and background persist.
+- Hold Left or Right on the timeline or with controls hidden to seek in 10, 30 and 60 second steps. Choose **More → Playback statistics** for a snapshot of track bitrate, resolution, buffered time and dropped frames.
+- During the last-ten-second countdown, **OK** starts the next episode and **Back** cancels autoplay for the current episode.
+
+## Android TV 0.9.3
+
+- Search shows matches as add-ons respond. Automatic playback starts with the first playable response and keeps later links available in Sources. Enable Always choose a source to wait for the complete list in add-on order.
+- Choose separate audio and subtitle languages in Settings. Add-on subtitles retain their language and can be selected even when automatic subtitles are off.
+- Go live returns a channel to its default position. Next appears when another episode is available. The bar shows player volume as a percentage and the screen can sleep when playback pauses.
+- The mini player moves away from focused cards. Return to player occupies the logo position while browsing.
+- Retry the current link after source failures or choose a different one.
+
+### Xiaomi TV release workflow
+
+After validating each release, run `scripts/stream-install-xiaomi.sh` with the Android build JDK available. Configure `luma.xiaomi.target` in the ignored local.properties or set `LUMA_XIAOMI_TARGET` to the paired TV hostname and ADB port. The script checks the model, stable package, increasing build number and matching signing certificates before streaming the release APK in place. It verifies the installed build number and reopens Luma automatically. It never uninstalls the app.
 
 ## Android TV player in 0.9.2
 
@@ -20,7 +94,7 @@ Luma TV **0.9.2** is a native Android TV client with Stremio QR pairing and D-pa
 
 ## New in 0.9.0
 
-- Browse with a floating navigation bar, a clock, a profile shortcut and full-screen artwork. Press Up from the first poster row for Play or Episodes, Trailer and Details. Trailer opens YouTube when a provider supplies a video ID.
+- Browse with a floating navigation bar, a clock, a profile shortcut and full-screen artwork. Press Up from the first poster row for Play or Episodes, Trailer and Details. Trailer plays inside Luma when a provider supplies an embeddable YouTube video ID.
 - Posters show viewing progress and available format metadata. Open Library for Continue Watching, unwatched saves in Watchlist, Movies and Series.
 - Open Live → Programme guide to see Now and Next where available. Press Right to toggle a favourite. Recent channels stay on the device and private viewing skips history.
 - The floating player shows available track information, a seek thumbnail when a frame can be read, and an autoplay countdown for the next episode.
@@ -64,7 +138,7 @@ downloads are removed. Android receives temporary read access to the update APK
 through a provider limited to the update cache directory.
 
 To publish future updates, create a stable GitHub Release tagged `vX.Y.Z` and
-attach `Luma-TV-X.Y.Z.apk` signed with the retained key. GitHub supplies the asset
+attach `Luma-TV-X.Y.Z.apk` and `Luma-TV-Preview-X.Y.Z.apk` signed with the retained key. GitHub supplies the asset
 digest used by the updater. APKs committed to a branch or attached only to a pull
 request are not release updates.
 

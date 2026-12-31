@@ -81,6 +81,24 @@ public class PlayerControlsTest {
         onMain(()->{assertEquals(0f,controls().getAlpha(),0f);List<?> dialogs=(List<?>)field(panel(),"dialogs");Dialog dialog=(Dialog)dialogs.get(dialogs.size()-1);assertTrue(dialog.isShowing());dialog.dismiss();});
         waitForHidden();
     }
+    @Test public void lateBackupRecoversFailedSourceAtLiveEdge()throws Exception{
+        onMain(()->{
+            assertNotNull(find(controls(),"Go live"));
+            assertEquals("fr",PlayerPanel.subtitleCode("fra"));
+            assertEquals("pt-BR",PlayerPanel.subtitleCode("pt_BR"));
+            PlayerPanel current=(PlayerPanel)panel();
+            try{
+                java.lang.reflect.Method failure=PlayerPanel.class.getDeclaredMethod("failover");
+                failure.setAccessible(true);
+                failure.invoke(current);
+            }catch(Exception e){throw new AssertionError(e);}
+        });
+        waitFor(()->(Boolean)field(panel(),"dialogOpen"),3000,"No retry dialog");
+        Stream backup=new Stream(new JSONObject().put("url",clip.toURI().toString()),"Backup");
+        onMain(()->((PlayerPanel)panel()).appendSources(Collections.singletonList(backup)));
+        waitFor(()->engine().isPlaying()&&(Integer)field(panel(),"sourceIndex")==1,15000,"Backup did not play");
+        onMain(()->assertFalse((Boolean)field(panel(),"dialogOpen")));
+    }
     @Test public void failedNextKeepsControlsAndEndedVideoReplays()throws Exception{
         JSONArray videos=new JSONArray().put(new JSONObject().put("id","one").put("episode",1))
                 .put(new JSONObject().put("id","two").put("episode",2));
@@ -97,7 +115,9 @@ public class PlayerControlsTest {
         waitFor(()->find(controls(),"▶  Play")!=null,2000,"Pause label did not update");
         onMain(()->{
             engine().setRepeatMode(Player.REPEAT_MODE_OFF);
-            engine().seekTo(engine().getDuration());
+            // Render the final frames. Exact-EOF seeks can land on the first keyframe
+            // with the emulator's MP4 decoder, which would replay the entire fixture.
+            engine().seekTo(engine().getDuration()-500);
             engine().play();
         });
         waitFor(()->engine().getPlaybackState()==Player.STATE_ENDED,5000,"Clip did not end");

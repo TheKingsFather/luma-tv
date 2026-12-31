@@ -18,6 +18,14 @@ final class PosterInfo {
         return ultra?(range.isEmpty()?"4K":"4K  ·  "+range):range;
     }
 
+    static String remaining(JSONObject state){
+        float fraction=progress(state);
+        if(fraction<=0||fraction>=1)return "";
+        long minutes=1+(state.optLong("duration")-state.optLong("timeOffset")-1)/60000;
+        if(minutes<60)return minutes+" min left";
+        return minutes/60+"h"+(minutes%60==0?"":" "+minutes%60+"m")+" left";
+    }
+
     // 1 denotes a completed title or the last watched episode. Prefer a current rewatch position.
     static float progress(JSONObject state){
         if(state==null)return 0;

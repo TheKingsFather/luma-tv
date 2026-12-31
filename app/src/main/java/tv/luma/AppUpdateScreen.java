@@ -45,7 +45,7 @@ final class AppUpdateScreen {
     void check(){
         discard();int id=busy("Checking GitHub for a new version…");
         AppUpdater.Cancellation cancel=cancellation;
-        work=app.io.submit(()->{try{AppUpdater.Release update=client.check(UpdatePackage.currentVersion(owner),cancel);main.post(()->{if(!active(id))return;if(update==null)show(GlassDialog.message(g,"App updates","You’re up to date. Installed version: "+UpdatePackage.currentVersion(owner)+"."));else available(update);});}catch(Exception e){main.post(()->{if(active(id))error(e);});}});
+        work=app.io.submit(()->{try{AppUpdater.Release update=client.check(UpdatePackage.currentVersion(owner),cancel,"tv.luma.preview".equals(owner.getPackageName()));main.post(()->{if(!active(id))return;if(update==null)show(GlassDialog.message(g,"App updates","You’re up to date. Installed version: "+UpdatePackage.currentVersion(owner)+"."));else available(update);});}catch(Exception e){main.post(()->{if(active(id))error(e);});}});
     }
     private void available(AppUpdater.Release update){
         show(new GlassDialog(g,"Update available","Luma TV "+update.version+" is available. Installed: "+UpdatePackage.currentVersion(owner)+". Download size: "+String.format(java.util.Locale.ROOT,"%.1f MB",update.size/1048576.0)+".")

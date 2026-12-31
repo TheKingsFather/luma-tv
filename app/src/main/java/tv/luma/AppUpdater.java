@@ -45,9 +45,12 @@ public final class AppUpdater {
         long[] first=version(a),second=version(b);for(int n=0;n<3;n++){int order=Long.compare(first[n],second[n]);if(order!=0)return order;}return 0;
     }
     static Release parse(JSONObject json,String current)throws UpdateException{
+        return parse(json,current,false);
+    }
+    static Release parse(JSONObject json,String current,boolean preview)throws UpdateException{
         if(json.optBoolean("draft")||json.optBoolean("prerelease"))return null;
         String tag=json.optString("tag_name");if(compare(tag,current)<=0)return null;
-        String number=tag.replaceFirst("^v","");JSONArray assets=json.optJSONArray("assets");String name="Luma-TV-"+number+".apk";
+        String number=tag.replaceFirst("^v","");JSONArray assets=json.optJSONArray("assets");String name=(preview?"Luma-TV-Preview-":"Luma-TV-")+number+".apk";
         if(assets!=null)for(int n=0;n<assets.length();n++){
             JSONObject asset=assets.optJSONObject(n);if(asset==null||!name.equals(asset.optString("name")))continue;
             String digest=asset.optString("digest");long id=asset.optLong("id"),size=asset.optLong("size");
@@ -55,16 +58,19 @@ public final class AppUpdater {
             if(!digest.matches("sha256:[0-9a-fA-F]{64}"))throw new UpdateException("The release is missing its SHA-256 checksum.");
             return new Release(number,id,size,digest.substring(7).toLowerCase(Locale.ROOT));
         }
-        throw new UpdateException("This release has no Android TV APK.");
+        throw new UpdateException(preview?"This release has no Preview APK.":"This release has no Android TV APK.");
     }
     public Release check(String current)throws IOException{return check(current,new Cancellation());}
     Release check(String current,Cancellation cancel)throws IOException{
+        return check(current,cancel,false);
+    }
+    Release check(String current,Cancellation cancel,boolean preview)throws IOException{
         if(cancel.getAsBoolean())throw new InterruptedIOException("Update canceled");
         try(Response response=transport.open("/releases/latest",false)){
             cancel.attach(response);
             ByteArrayOutputStream data=new ByteArrayOutputStream();byte[] buffer=new byte[8192];int count;
             while((count=response.body.read(buffer))!=-1){if(cancel.getAsBoolean())throw new InterruptedIOException("Update canceled");if(data.size()+count>1024*1024)throw new UpdateException("GitHub returned an unreadable release.");data.write(buffer,0,count);}
-            try{return parse(new JSONObject(new String(data.toByteArray(),StandardCharsets.UTF_8)),current);}catch(JSONException e){throw new UpdateException("GitHub returned an unreadable release.");}
+            try{return parse(new JSONObject(new String(data.toByteArray(),StandardCharsets.UTF_8)),current,preview);}catch(JSONException e){throw new UpdateException("GitHub returned an unreadable release.");}
         }finally{cancel.finish();}
     }
     public File download(Release release,File folder,BooleanSupplier canceled,IntConsumer progress)throws IOException{

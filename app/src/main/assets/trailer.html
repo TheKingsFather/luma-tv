@@ -1,0 +1,34 @@
+<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="strict-origin-when-cross-origin">
+<style>html,body,#player{width:100%;height:100%;margin:0;overflow:hidden;background:#080c14;color:white}
+body{display:grid;place-items:center;font:3vw sans-serif}p{text-align:center}small{color:#b5cade}</style></head>
+<body><p id="notice">Loading trailer…</p><div id="player" hidden></div>
+<script>
+let player, ready=false;
+const notice=document.getElementById('notice');
+function unavailable(){
+  ready=false;
+  if(player && player.destroy)player.destroy();
+  notice.hidden=false;
+  notice.innerHTML="Trailer unavailable in Luma<br><small>Press Back to return to the title.</small>";
+  document.title='unavailable';
+}
+const timer=setTimeout(unavailable,20000);
+function onYouTubeIframeAPIReady(){
+  document.getElementById('player').hidden=false;
+  notice.hidden=true;
+  player=new YT.Player('player',{videoId:'VIDEO_ID',width:'100%',height:'100%',
+    playerVars:{autoplay:1,playsinline:1,fs:0,rel:0,origin:location.origin},
+    events:{
+      onReady:e=>{clearTimeout(timer);ready=true;e.target.playVideo()},
+      onStateChange:e=>{document.title='state:'+e.data},
+      onError:e=>{clearTimeout(timer);unavailable()}
+    }});
+}
+function remote(key){
+  if(!ready)return;
+  if(key==='seekBack'||key==='seekNext')player.seekTo(Math.max(0,player.getCurrentTime()+(key==='seekNext'?10:-10)),true);
+  else if(key==='pause'||(key==='toggle'&&player.getPlayerState()===1))player.pauseVideo();
+  else player.playVideo();
+}
+</script><script src="https://www.youtube.com/iframe_api"></script></body></html>

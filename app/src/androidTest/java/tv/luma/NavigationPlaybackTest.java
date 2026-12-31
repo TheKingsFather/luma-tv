@@ -61,6 +61,113 @@ public class NavigationPlaybackTest {
         Title t=new Title(new JSONObject().put("id","fixture-video").put("name","Mini player verification").put("type",type));Stream stream=new Stream(new JSONObject().put("url",clip.toURI().toString()),"Fixture");
         onMain(()->activity.play(t,t.id,Collections.singletonList(stream),0));waitFor(()->engine()!=null&&engine().getPlaybackState()==Player.STATE_READY&&engine().getCurrentPosition()>250);
     }
+    @Test public void removeContinuingPreservesLibraryAndPosition()throws Exception{
+        Map<String,JSONObject> library=(Map<String,JSONObject>)field(app,"library");
+        Assume.assumeTrue(library.isEmpty());
+        boolean old=app.privateViewing();
+        Title film=new Title(new JSONObject().put("_id","film").put("type","movie").put("name","Resume movie")
+                .put("state",new JSONObject().put("video_id","film").put("timeOffset",60000).put("duration",480000)));
+        try{
+            app.authKey="fixture";
+            app.settings.edit().putBoolean(NetworkPrivacy.PRIVATE,false).apply();
+            library.put(film.id,film.json);
+            app.restoreContinuing(film);
+            open();
+            onMain(()->{
+                assertTrue(firstPoster(root()).performLongClick());
+                choose(browseDialog(),"Cancel");
+                assertNotNull(find(root(),"Continue watching"));
+                firstPoster(root()).performLongClick();
+                choose(browseDialog(),"Remove");
+                assertNull(find(root(),"Continue watching"));
+                assertTrue(app.saved(film.id));
+                assertEquals(60000,app.resume(film.id,film.id));
+                assertTrue(app.libraryTitles(true).isEmpty());
+                app.restoreContinuing(film);
+                assertEquals(1,app.personalRows("Movies").continuing.size());
+            });
+        }finally{
+            app.restoreContinuing(film);app.authKey="";library.clear();
+            app.settings.edit().putBoolean(NetworkPrivacy.PRIVATE,old).apply();
+        }
+    }
+    @Test public void sourceMemoryIsIsolatedByAccountAndEpisode()throws Exception{
+        boolean old=app.privateViewing();
+        Title show=new Title(new JSONObject().put("id","fixture-series").put("type","series"));
+        Stream source=new Stream(new JSONObject().put("url","https://fixture.invalid/one"),"Fixture");
+        Set<String> original=app.settings.getAll().keySet();
+        try{
+            app.settings.edit().putBoolean(NetworkPrivacy.PRIVATE,false).apply();
+            app.authKey="fixture-source";
+            StreamChoice.remember(app,show,"ep1",source);
+            assertEquals(3,StreamChoice.forVideo(app,show,"ep1",false).match(source));
+            assertFalse(StreamChoice.forVideo(app,show,"ep2",false).hasLast());
+            assertFalse(StreamChoice.forVideo(app,show,"ep1",true).hasLast());
+            app.settings.edit().putBoolean(NetworkPrivacy.PRIVATE,true).apply();
+            StreamChoice.remember(app,show,"ep2",source);
+            assertFalse(StreamChoice.forVideo(app,show,"ep2",false).hasLast());
+            app.authKey="different";
+            assertFalse(StreamChoice.forVideo(app,show,"ep1",false).hasLast());
+        }finally{
+            app.authKey="";
+            android.content.SharedPreferences.Editor edit=app.settings.edit();
+            for(String key:app.settings.getAll().keySet())
+                if(!original.contains(key)&&(key.startsWith("source.")||key.startsWith("provider.")))edit.remove(key);
+            edit.putBoolean(NetworkPrivacy.PRIVATE,old).apply();
+        }
+    }
+    @Test public void trailerOpensInsideLumaAndBackReturnsToBrowse()throws Exception{
+        open();
+        android.app.Instrumentation.ActivityMonitor monitor=i.addMonitor(TrailerActivity.class.getName(),null,false);
+        try{
+            String clipId=InstrumentationRegistry.getArguments().getString("trailerId","");
+            onMain(()->invoke(activity,"launchTrailer",new Class<?>[]{String.class},clipId.isEmpty()?"abcdefghijk":clipId));
+            TrailerActivity trailer=(TrailerActivity)i.waitForMonitorWithTimeout(monitor,10000);
+            assertNotNull(trailer);
+            waitFor(()->trailer.hasWindowFocus()&&field(trailer,"web")!=null);
+            if(!clipId.isEmpty()){
+                android.webkit.WebView web=(android.webkit.WebView)field(trailer,"web");
+                waitFor(()->"state:1".equals(web.getTitle()));
+                i.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_CENTER);
+                waitFor(()->"state:2".equals(web.getTitle()));
+            }
+            i.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK);
+            waitFor(()->trailer.isFinishing()&&activity.hasWindowFocus());
+            assertNull(engine());
+        }finally{i.removeMonitor(monitor);}
+    }
+    @Test public void personalRowsFollowTheTabAndPrivateViewing()throws Exception{
+        Map<String,JSONObject> library=(Map<String,JSONObject>)field(app,"library");
+        Assume.assumeTrue(library.isEmpty());
+        boolean oldPrivate=app.privateViewing();
+        try{
+            library.put("film",new JSONObject().put("_id","film").put("type","movie").put("name","Saved film"));
+            library.put("show",new JSONObject().put("_id","show").put("type","series").put("name","In progress")
+                    .put("state",new JSONObject().put("timeOffset",60000).put("duration",480000)));
+            app.settings.edit().putBoolean(NetworkPrivacy.PRIVATE,false).apply();
+            app.authKey="fixture";
+            open();
+            onMain(()->{
+                assertNotNull(find(root(),"Continue watching"));
+                assertNotNull(find(root(),"7 min left"));
+                assertNotNull(find(root(),"Watchlist"));
+                invoke(activity,"showHome",new Class<?>[]{String.class},"Movies");
+                assertNull(find(root(),"Continue watching"));
+                assertNotNull(find(root(),"Saved film"));
+                invoke(activity,"showHome",new Class<?>[]{String.class},"Series");
+                assertNotNull(find(root(),"Continue watching"));
+                assertNull(find(root(),"Watchlist"));
+                app.settings.edit().putBoolean(NetworkPrivacy.PRIVATE,true).apply();
+                invoke(activity,"showHome",new Class<?>[]{String.class},"Home");
+                assertNull(find(root(),"Continue watching"));
+                assertNull(find(root(),"Watchlist"));
+            });
+        }finally{
+            app.authKey="";
+            library.clear();
+            app.settings.edit().putBoolean(NetworkPrivacy.PRIVATE,oldPrivate).apply();
+        }
+    }
     @Test public void backRestoresIdenticalCardsFocusAndBothScrollAxesWithoutRequests()throws Exception{
         open();live();AtomicReference<View> savedRoot=new AtomicReference<>(),savedPoster=new AtomicReference<>();AtomicInteger x=new AtomicInteger(),y=new AtomicInteger();
         onMain(()->{savedRoot.set(root());HorizontalScrollView h=first(root(),HorizontalScrollView.class);LinearLayout cards=(LinearLayout)h.getChildAt(0);View poster=cards.getChildAt(12);poster.requestFocus();h.scrollTo(750,0);ScrollView v=first(root(),ScrollView.class);v.scrollTo(0,45);x.set(h.getScrollX());y.set(v.getScrollY());savedPoster.set(poster);poster.performClick();});
@@ -343,6 +450,7 @@ public class NavigationPlaybackTest {
             invoke(panel,"showControls",new Class<?>[]{boolean.class},true);
             assertSame(transport,((View)field(panel,"titleLabel")).getParent());
             assertSame(transport,find(panel.view(),"Playback").getParent());
+            assertEquals(View.GONE,find(transport,"Next  →").getVisibility());
             assertSame(transport,find(panel.view(),"Sources").getParent());
             assertTrue(transport.getTop()>panel.view().getHeight()/2);
             assertTrue(transport.getHeight()<=panel.view().getHeight()*.21f);
@@ -397,7 +505,273 @@ public class NavigationPlaybackTest {
         open();live();playFixture();onMain(()->{PlayerPanel panel=(PlayerPanel)field(activity,"playerPanel");panel.onStop();assertFalse(engine().getPlayWhenReady());panel.onResume();assertTrue(engine().getPlayWhenReady());engine().pause();panel.onStop();panel.onResume();assertFalse(engine().getPlayWhenReady());activity.stopPlayer();assertNull(field(activity,"playerPanel"));});
     }
     private Dialog playerDialog(){List<?> list=(List<?>)field(field(activity,"playerPanel"),"dialogs");return (Dialog)list.get(list.size()-1);}
-    private void choose(Dialog dialog,String label){View text=find(dialog.getWindow().getDecorView(),label);assertNotNull(text);View target=text;while(!target.isClickable()&&target.getParent() instanceof View)target=(View)target.getParent();assertTrue(target.isClickable());target.performClick();}
+    private void choose(Dialog dialog,String label){View text=find(dialog instanceof PlayerMenuDialog?((PlayerMenuDialog)dialog).currentPage():dialog.getWindow().getDecorView(),label);assertNotNull(text);View target=text;while(!target.isClickable()&&target.getParent() instanceof View)target=(View)target.getParent();assertTrue(target.isClickable());target.performClick();}
+    @Test public void resumeLiveOffersSavedChannelWhenEnabled()throws Exception{
+        open();live();
+        String old=app.authKey;
+        boolean manual=app.settings.getBoolean("chooseSources",false);
+        Title saved=activity.loadedChannels().get(3);
+        saved.json.put("streams",new JSONArray().put(new JSONObject().put("url","https://fixture.invalid/live.mp4")));
+        onMain(()->invoke(activity,"showHome",new Class<?>[]{String.class},"Movies"));
+        app.authKey="isolated-resume";
+        try{
+            app.settings.edit().putBoolean("chooseSources",true).putBoolean(LiveGuide.key(app,"resume"),true).apply();
+            LiveGuide.watched(app,saved);
+            onMain(()->{
+                try{Field next=MainActivity.class.getDeclaredField("nextLiveRefresh");next.setAccessible(true);next.set(activity,Long.MAX_VALUE);}
+                catch(Exception e){throw new AssertionError(e);}
+                invoke(activity,"showHome",new Class<?>[]{String.class},"Live");
+            });
+            waitFor(()->!((Collection<?>)field(activity,"browseDialogs")).isEmpty()
+                    &&find(browseDialog().getWindow().getDecorView(),saved.name+" · 1 playable sources")!=null);
+            onMain(()->browseDialog().dismiss());
+        }finally{
+            app.settings.edit().remove(LiveGuide.key(app,"resume")).remove(LiveGuide.key(app,"recent")).putBoolean("chooseSources",manual).apply();
+            app.authKey=old;
+        }
+    }
+
+    @Test public void liveToolsKeepPlayingAndFilterLocally()throws Exception{
+        open();live();playFixture();
+        PlayerPanel panel=(PlayerPanel)field(activity,"playerPanel");
+        ExoPlayer original=engine();
+        String key=LiveGuide.key(app,"recent");
+        String old=app.settings.getString(key,null);
+        try{
+            onMain(()->{
+                original.setRepeatMode(Player.REPEAT_MODE_ONE);
+                app.settings.edit().putString(key,LiveGuide.id(activity.loadedChannels().get(3))).apply();
+                panel.dispatchKeyEvent(new KeyEvent(KeyEvent.ACTION_DOWN,KeyEvent.KEYCODE_MENU));
+            });
+            waitFor(()->(Boolean)field(panel,"dialogOpen")&&playerDialog().getWindow().getDecorView().hasWindowFocus());
+            Dialog d=playerDialog();
+            View root=d.getWindow().getDecorView();
+            waitFor(()->find(root,"Search").hasFocus());
+            capture("tools096.png");
+            i.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_RIGHT);
+            i.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_CENTER);
+            waitFor(()->find(root,"Recent   ·   1")!=null);
+            assertNotNull(find(root,"Fixture 3"));
+            i.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK);
+            waitFor(()->find(root,"Channels   ·   41")!=null);
+            onMain(()->choose(d,"123"));
+            waitFor(()->find(root,"Watch").isShown());
+            i.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_RIGHT);
+            i.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_CENTER);
+            waitFor(()->find(root,"Fixture 0")!=null);
+            capture("pad096.png");
+            i.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK);
+            waitFor(()->find(root,"Channels   ·   41")!=null);
+            int before=requests.get();
+            onMain(()->{
+                choose(d,"Search");
+                first(root,EditText.class).setText("Fixture 26");
+            });
+            waitFor(()->find(root,"Search   ·   1")!=null);
+            onMain(()->first(root,EditText.class).onEditorAction(android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH));
+            waitFor(()->first(root,ListView.class).hasFocus());
+            assertEquals(before,requests.get());
+            capture("search096.png");
+            onMain(()->{
+                assertSame(original,engine());assertTrue(original.isPlaying());
+                d.dismiss();
+            });
+        }finally{app.settings.edit().putString(key,old).apply();}
+    }
+
+    @Test public void quickChannelsStarFilterAndBanner()throws Exception{
+        open();live();playFixture();
+        PlayerPanel panel=(PlayerPanel)field(activity,"playerPanel");
+        String key=LiveGuide.key(app,"stars");
+        Set<String> old=LiveGuide.stars(app);
+        try{
+            long now=System.currentTimeMillis();
+            app.playback.title.json.put("now",new JSONObject().put("title","Morning news").put("start",now-600000).put("end",now+1200000))
+                    .put("next",new JSONObject().put("title","Weather"));
+            onMain(()->{
+                app.settings.edit().remove(key).apply();
+                engine().setRepeatMode(Player.REPEAT_MODE_ONE);
+                invoke(panel,"showControls",new Class<?>[]{boolean.class},false);
+            });
+            i.sendKeyDownUpSync(KeyEvent.KEYCODE_INFO);
+            waitFor(()->find(panel.view(),"Next   Weather")!=null);
+            onMain(()->{
+                View banner=(View)field(field(panel,"channels"),"banner");
+                assertEquals(activity.glass().u(326),banner.getWidth());
+                assertEquals(activity.glass().u(65),banner.getHeight());
+                TextView next=(TextView)find(banner,"Next   Weather");
+                assertEquals(0,next.getLayout().getEllipsisCount(0));
+            });
+            capture("banner095.png");
+            i.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_UP);
+            waitFor(()->(Boolean)field(panel,"dialogOpen")&&playerDialog().getWindow().getDecorView().hasWindowFocus());
+            i.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_DOWN);
+            i.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_RIGHT);
+            waitFor(()->LiveGuide.stars(app).contains(LiveGuide.id(activity.loadedChannels().get(0))));
+            capture("channels095.png");
+            i.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_LEFT);
+            waitFor(()->find(playerDialog().getWindow().getDecorView(),"Favourites   ·   1")!=null);
+            i.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK);
+            waitFor(()->!(Boolean)field(panel,"dialogOpen")&&panel.view().hasWindowFocus());
+            onMain(()->assertTrue(engine().isPlaying()));
+        }finally{app.settings.edit().putStringSet(key,old).apply();}
+    }
+
+    @Test public void neighbouringLinksAndLastChannelRespectPrivateViewing()throws Exception{
+        open();live();playFixture();
+        PlayerPanel panel=(PlayerPanel)field(activity,"playerPanel");
+        List<Title> available=activity.loadedChannels();
+        for(Title title:available)title.json.put("streams",new JSONArray().put(new JSONObject().put("url","https://fixture.invalid/live.mp4")));
+        String old=app.authKey;
+        try{
+            app.authKey="offline-test-account";
+            onMain(()->{
+                engine().setRepeatMode(Player.REPEAT_MODE_ONE);
+                LiveGuide.watched(app,available.get(1));
+                assertSame(available.get(1),LiveGuide.lastChannel(app,available));
+                panel.refreshNeighbours();
+            });
+            waitFor(()->((Map<?,?>)field(panel,"neighbours")).size()==2);
+            onMain(()->{
+                app.settings.edit().putBoolean(NetworkPrivacy.PRIVATE,true).apply();
+                panel.makePrivate();
+                assertNull(LiveGuide.lastChannel(app,available));
+                assertTrue(((Map<?,?>)field(panel,"neighbours")).isEmpty());
+                assertFalse((Boolean)invoke(panel,"canPreload",new Class<?>[]{}));
+            });
+        }finally{
+            app.settings.edit().remove(LiveGuide.key(app,"recent")).remove(NetworkPrivacy.PRIVATE).apply();
+            app.authKey=old;
+        }
+    }
+
+    @Test public void guideAndRemoteSwitchWhilePlayerStaysOpen()throws Exception{
+        open();live();playFixture();
+        PlayerPanel panel=(PlayerPanel)field(activity,"playerPanel");
+        onMain(()->engine().setRepeatMode(Player.REPEAT_MODE_ONE));
+        boolean oldHttp=app.api.legacyVideo;
+        AtomicInteger attempts=new AtomicInteger();
+        try(java.net.ServerSocket server=new java.net.ServerSocket(0,4,java.net.InetAddress.getByName("127.0.0.1"))){
+            app.api.legacyVideo=true;
+            Thread serve=new Thread(()->{
+                while(!server.isClosed())try(java.net.Socket socket=server.accept();InputStream in=new FileInputStream(clip)){
+                    BufferedReader reader=new BufferedReader(new InputStreamReader(socket.getInputStream()));
+                    String line;
+                    while((line=reader.readLine())!=null&&!line.isEmpty()){}
+                    OutputStream out=socket.getOutputStream();
+                    if(attempts.incrementAndGet()==1){
+                        out.write("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".getBytes("US-ASCII"));
+                        continue;
+                    }
+                    out.write(("HTTP/1.1 200 OK\r\nContent-Type: video/mp4\r\nContent-Length: "+clip.length()+"\r\nConnection: close\r\n\r\n").getBytes("US-ASCII"));
+                    byte[] data=new byte[8192];int n;while((n=in.read(data))!=-1)out.write(data,0,n);
+                }catch(IOException ignored){}
+            });
+            serve.setDaemon(true);serve.start();
+            List<Title> list=activity.loadedChannels();
+            assertTrue(list.size()>1);
+            for(Title t:list)t.json.put("streams",new JSONArray().put(new JSONObject().put("url","http://127.0.0.1:"+server.getLocalPort()+"/clip.mp4")));
+            i.sendKeyDownUpSync(KeyEvent.KEYCODE_GUIDE);
+            waitFor(()->field(panel,"menu")!=null&&find(playerDialog().getWindow().getDecorView(),"Programme guide")!=null);
+            capture("guide094.png");
+            i.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK);
+            waitFor(()->field(panel,"menu")==null&&panel.view().hasWindowFocus());
+            i.sendKeyDownUpSync(KeyEvent.KEYCODE_CHANNEL_UP);
+            waitFor(()->app.playback.title==list.get(0)&&engine().isPlaying());
+            assertTrue(attempts.get()>=2);
+            i.sendKeyDownUpSync(KeyEvent.KEYCODE_CHANNEL_UP);
+            waitFor(()->app.playback.title==list.get(1)&&engine().isPlaying());
+            i.sendKeyDownUpSync(KeyEvent.KEYCODE_LAST_CHANNEL);
+            waitFor(()->app.playback.title==list.get(0)&&engine().isPlaying());
+            assertSame(panel,field(activity,"playerPanel"));
+            onMain(()->panel.dispatchKeyEvent(new KeyEvent(KeyEvent.ACTION_DOWN,KeyEvent.KEYCODE_MENU)));
+            waitFor(()->(Boolean)field(panel,"dialogOpen")&&playerDialog().getWindow().getDecorView().hasWindowFocus());
+            onMain(()->{choose(playerDialog(),"123");choose(playerDialog(),"4");choose(playerDialog(),"Watch");});
+            waitFor(()->app.playback.title==list.get(2)&&engine().isPlaying());
+            i.sendKeyDownUpSync(KeyEvent.KEYCODE_3);
+            i.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_CENTER);
+            waitFor(()->app.playback.title==list.get(1)&&engine().isPlaying());
+            i.sendKeyDownUpSync(KeyEvent.KEYCODE_4);
+            i.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_CENTER);
+            waitFor(()->app.playback.title==list.get(2)&&engine().isPlaying());
+            String stars=LiveGuide.key(app,"stars"),surf=LiveGuide.key(app,"surf");
+            Set<String> old=LiveGuide.stars(app);
+            boolean oldSurf=app.settings.getBoolean(surf,false);
+            try{
+                app.settings.edit().putStringSet(stars,Collections.singleton(LiveGuide.id(list.get(6)))).putBoolean(surf,true).apply();
+                i.sendKeyDownUpSync(KeyEvent.KEYCODE_CHANNEL_UP);
+                waitFor(()->app.playback.title==list.get(6)&&engine().isPlaying());
+            }finally{app.settings.edit().putStringSet(stars,old).putBoolean(surf,oldSurf).apply();}
+        }finally{app.api.legacyVideo=oldHttp;}
+    }
+
+    @Test public void countdownBackCancelsOnlyThisEpisode()throws Exception{
+        open();playFixture("movie");
+        Title series=new Title(new JSONObject("{id:'show',type:'series',name:'Test',videos:[{id:'s1',episode:1},{id:'s2',episode:2}]}"));
+        Stream local=new Stream(new JSONObject().put("url",clip.toURI().toString()),"Fixture");
+        onMain(()->activity.play(series,"s1",Collections.singletonList(local),0));
+        PlayerPanel panel=(PlayerPanel)field(activity,"playerPanel");
+        waitFor(()->engine().isPlaying());
+        onMain(()->{
+            invoke(panel,"showControls",new Class<?>[]{boolean.class},false);
+            invoke(panel,"updateOverlays",new Class<?>[]{long.class,long.class},5000L,12000L);
+            assertTrue(((View)field(panel,"upNext")).isShown());
+            panel.onBackPressed();
+            assertTrue((Boolean)field(panel,"cancelNext"));
+            assertFalse(((View)field(panel,"upNext")).isShown());
+            assertTrue(app.settings.getBoolean("autoplay",true));
+            assertTrue(engine().isPlaying());
+        });
+    }
+
+    @Test public void qualitySettingAndFormatBadges()throws Exception{
+        open();
+        int old=app.settings.getInt("quality",0);
+        try{
+            onMain(()->invoke(activity,"showSettings",new Class<?>[]{}));
+            waitFor(()->((FrameLayout)field(activity,"shell")).getChildCount()==2&&find(root(),"Quality · "+StreamChoice.QUALITY[old])!=null);
+            capture("quality094.png");
+            onMain(()->find(root(),"Quality · "+StreamChoice.QUALITY[old]).performClick());
+            onMain(()->{
+                Collection<Dialog> dialogs=(Collection<Dialog>)field(activity,"browseDialogs");
+                choose(dialogs.iterator().next(),"1080p");
+            });
+            waitFor(()->app.settings.getInt("quality",0)==2);
+            playFixture("movie");
+            PlayerPanel panel=(PlayerPanel)field(activity,"playerPanel");
+            Stream alt=new Stream(new JSONObject().put("name","4K Dolby Vision Atmos 8 GB").put("url",clip.toURI().toString()),"Test");
+            onMain(()->{
+                assertEquals(1080,engine().getTrackSelectionParameters().maxVideoHeight);
+                panel.appendSources(Collections.singletonList(alt));
+                find(panel.view(),"Sources").performClick();
+                assertNotNull(find(playerDialog().getWindow().getDecorView(),StreamChoice.badges(alt)));
+            });
+            capture("formats094.png");
+        }finally{app.settings.edit().putInt("quality",old).apply();}
+    }
+
+    @Test public void subtitleTimingAndStatisticsKeepSameEngine()throws Exception{
+        open();playFixture("movie");
+        PlayerPanel panel=(PlayerPanel)field(activity,"playerPanel");
+        ExoPlayer original=engine();
+        onMain(()->{
+            original.pause();
+            find(panel.view(),"Audio & subtitles").performClick();
+            choose(playerDialog(),"Subtitle settings");
+            choose(playerDialog(),"Timing  ·  0 ms");
+            choose(playerDialog(),"250 ms later");
+        });
+        waitFor(()->field(panel,"menu")==null);
+        onMain(()->{
+            assertEquals(250,((CaptionClock)field(panel,"captionClock")).delayMs);
+            find(panel.view(),"More").performClick();
+            choose(playerDialog(),"Playback statistics");
+            assertNotNull(find(playerDialog().getWindow().getDecorView(),"Dropped frames"));
+            assertSame(original,engine());
+        });
+        capture("stats094.png");
+    }
+
     @Test public void playerSidePanelKeepsPlayingAndRestoresRemoteFocus()throws Exception{
         open();
         playFixture("movie");
@@ -426,14 +800,14 @@ public class NavigationPlaybackTest {
         capture("player-audio-menu.png");
         i.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_DOWN);
         i.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_CENTER);
-        waitFor(()->find(playerDialog().getWindow().getDecorView(),"Off")!=null);
+        waitFor(()->find(((PlayerMenuDialog)playerDialog()).currentPage(),"Off")!=null);
         onMain(()->assertTrue(playerDialog().getCurrentFocus().isSelected()));
         i.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK);
         waitFor(()->field(panel,"menu")!=null&&playerDialog().getCurrentFocus()!=null
                 &&find(playerDialog().getCurrentFocus(),"Embedded subtitles")!=null);
         i.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK);
         waitFor(()->audio.hasWindowFocus()&&audio.hasFocus()&&controls.getAlpha()==1f);
-        i.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_LEFT);
+        i.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_RIGHT);
         waitFor(sources::hasFocus);
         i.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_CENTER);
         waitFor(()->field(panel,"menu")!=null&&playerDialog().getWindow().getDecorView().hasWindowFocus());
@@ -484,7 +858,7 @@ public class NavigationPlaybackTest {
     @Test public void nestedPlayerSubtitlesKeepDialogStateAndDoNotRestartPlayback()throws Exception{
         open();live();playFixture();AtomicReference<ExoPlayer> original=new AtomicReference<>();AtomicReference<Dialog> parent=new AtomicReference<>();
         onMain(()->{original.set(engine());engine().pause();Object panel=field(activity,"playerPanel");invoke(panel,"trackMenu",new Class<?>[]{});parent.set(playerDialog());choose(parent.get(),"Embedded subtitles");});
-        waitFor(()->parent.get().isShowing()&&find(parent.get().getWindow().getDecorView(),"Off")!=null);
+        waitFor(()->parent.get().isShowing()&&find(((PlayerMenuDialog)parent.get()).currentPage(),"Off")!=null);
         onMain(()->{Object panel=field(activity,"playerPanel");assertTrue((Boolean)field(panel,"dialogOpen"));assertTrue(playerDialog() instanceof PlayerMenuDialog);choose(playerDialog(),"Off");});
         waitFor(()->!(Boolean)field(field(activity,"playerPanel"),"dialogOpen"));
         onMain(()->{assertSame(original.get(),engine());assertFalse(engine().getPlayWhenReady());assertTrue(engine().getTrackSelectionParameters().disabledTrackTypes.contains(androidx.media3.common.C.TRACK_TYPE_TEXT));});

@@ -42,25 +42,33 @@ final class LiveGuide {
         Set<String> keys=new HashSet<>();
         for(Catalog c:catalogs)keys.add(catalogId(c));
         groups.keySet().retainAll(keys);
-        bar.setVisibility(groups.isEmpty()?View.GONE:View.VISIBLE);
+        bar.setVisibility(groups.values().stream().allMatch(List::isEmpty)?View.GONE:View.VISIBLE);
     }
     void set(Catalog catalog,List<Title> titles){
-        if(titles.isEmpty())groups.remove(catalogId(catalog));
-        else groups.put(catalogId(catalog),titles);
-        bar.setVisibility(groups.isEmpty()?View.GONE:View.VISIBLE);
+        groups.put(catalogId(catalog),titles);
+        bar.setVisibility(groups.values().stream().allMatch(List::isEmpty)?View.GONE:View.VISIBLE);
     }
     boolean focus(){return bar.isShown()&&bar.getChildAt(0).requestFocus();}
 
     // Store opaque identifiers only. Never retain stream URLs, headers or programme data.
-    private static String id(Title t){
+    static String id(Title t){
         return UUID.nameUUIDFromBytes((t.type+"|"+t.id).getBytes(StandardCharsets.UTF_8)).toString();
     }
-    private static String key(LumaApp app,String kind){
+    static String key(LumaApp app,String kind){
         return "live."+kind+"."+UUID.nameUUIDFromBytes(app.authKey.getBytes(StandardCharsets.UTF_8));
     }
-    private static List<String> recent(LumaApp app){
+    static List<String> recent(LumaApp app){
         String saved=app.settings.getString(key(app,"recent"),"");
         return saved.isEmpty()?new ArrayList<>():new ArrayList<>(Arrays.asList(saved.split(",")));
+    }
+    static Set<String> stars(LumaApp app){
+        return new HashSet<>(app.settings.getStringSet(key(app,"stars"),Collections.emptySet()));
+    }
+    static Title lastChannel(LumaApp app,List<Title> channels){
+        if(app.privateViewing()||!app.connected())return null;
+        List<String> ids=recent(app);
+        if(!ids.isEmpty())for(Title t:channels)if(id(t).equals(ids.get(0)))return t;
+        return null;
     }
     static void watched(LumaApp app,Title title){
         if(!liveType(title.type)||app.privateViewing()||!app.connected())return;
@@ -74,6 +82,21 @@ final class LiveGuide {
         view.setSingleLine();
         view.setEllipsize(TextUtils.TruncateAt.END);
         return view;
+    }
+    void order(List<Catalog> catalogs){
+        Map<String,List<Title>> sorted=new LinkedHashMap<>();
+        for(Catalog c:catalogs){
+            String key=catalogId(c);
+            sorted.put(key,groups.getOrDefault(key,Collections.emptyList()));
+        }
+        groups.clear();
+        groups.putAll(sorted);
+    }
+    List<Title> channels(){
+        Map<String,Title> result=new LinkedHashMap<>();
+        for(List<Title> group:groups.values())for(Title t:group)
+            if(liveType(t.type))result.putIfAbsent(id(t),t);
+        return new ArrayList<>(result.values());
     }
     private void open(int mode){
         Map<String,Title> channels=new LinkedHashMap<>();

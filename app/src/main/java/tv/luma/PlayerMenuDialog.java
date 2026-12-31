@@ -3,7 +3,6 @@ package tv.luma;
 import android.app.Dialog;
 import android.graphics.Color;
 import android.graphics.drawable.ColorDrawable;
-import android.graphics.drawable.GradientDrawable;
 import android.text.TextUtils;
 import android.view.*;
 import android.widget.*;
@@ -21,13 +20,7 @@ final class PlayerMenuDialog extends Dialog {
         this.g=g;
         requestWindowFeature(Window.FEATURE_NO_TITLE);
         pages=new FrameLayout(g.activity);
-        int[] colors=g.theme().surface.clone();
-        for(int i=0;i<colors.length;i++)colors[i]=0xe8000000|(colors[i]&0x00ffffff);
-        GradientDrawable glass=new GradientDrawable(GradientDrawable.Orientation.TL_BR,colors);
-        glass.setCornerRadius(g.u(28));
-        glass.setStroke(g.u(1),0x55ffffff);
-        pages.setBackground(glass);
-        pages.setClipToOutline(true);
+        g.overlay(pages,28);
         setContentView(pages);
         setCanceledOnTouchOutside(false);
 
@@ -37,7 +30,7 @@ final class PlayerMenuDialog extends Dialog {
         window.setLayout(g.u(400),ViewGroup.LayoutParams.MATCH_PARENT);
         window.setWindowAnimations(R.style.PlayerMenuAnimation);
         window.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
-        window.setDimAmount(.22f);
+        window.setDimAmount(.14f);
         View decor=window.getDecorView();
         decor.setSystemUiVisibility(g.activity.getWindow().getDecorView().getSystemUiVisibility());
         decor.setPadding(0,g.u(18),g.u(18),g.u(18));
@@ -53,6 +46,7 @@ final class PlayerMenuDialog extends Dialog {
             parent.setVisibility(View.INVISIBLE);
         }
         LinearLayout page=g.column();
+        page.setClipChildren(true);
         g.pad(page,22,26);
         LinearLayout brand=g.row();
         brand.addView(g.icon("logo",g.accent(),24));
@@ -78,6 +72,8 @@ final class PlayerMenuDialog extends Dialog {
         page.addView(line,new LinearLayout.LayoutParams(-1,g.u(1)));
         g.spacer(page,12);
         ScrollView scroll=new ScrollView(g.activity);
+        scroll.setOutlineProvider(ViewOutlineProvider.BOUNDS);
+        scroll.setClipToOutline(true);
         scroll.setVerticalScrollBarEnabled(false);
         scroll.setFocusable(false);
         LinearLayout list=g.column();
@@ -128,12 +124,16 @@ final class PlayerMenuDialog extends Dialog {
         row.setNextFocusRightId(row.getId());
         row.setOnFocusChangeListener((view,focused)->view.setBackground(g.panel(16,focused)));
         boolean detail=!item.description.isEmpty();
-        row.setContentDescription(item.title+(checked?", selected":"")+(detail?", "+item.description:""));
+        row.setContentDescription(item.title+" "+item.badge+(checked?", selected":"")+(detail?", "+item.description:""));
         LinearLayout labels=g.column();
         TextView label=g.text(item.title.replace('\n',' '),16,checked?g.accent():Glass.WHITE,true);
         label.setMaxLines(2);
         label.setEllipsize(TextUtils.TruncateAt.END);
         labels.addView(label);
+        if(!item.badge.isEmpty()){
+            g.spacer(labels,5);
+            labels.addView(item.formatBadge(g),new LinearLayout.LayoutParams(-2,g.u(22)));
+        }
         if(detail){
             g.spacer(labels,4);
             TextView description=g.text(item.description.replace('\n',' '),13,Glass.MUTED,false);

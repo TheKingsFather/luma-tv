@@ -31,7 +31,7 @@ final class PlayerScrubber {
         main=handler;
         this.video=video;
         bubble=new FrameLayout(g.activity);
-        g.material(bubble,14);
+        g.overlay(bubble,14);
         still=new ImageView(g.activity);
         still.setScaleType(ImageView.ScaleType.CENTER_CROP);
         g.at(bubble,still,192,108,2,2);

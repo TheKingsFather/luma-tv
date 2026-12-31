@@ -11,6 +11,12 @@ public class ProgrammeTest {
         assertEquals("frame",p.art);
         assertTrue(p.next.endsWith("Soon"));
     }
+    @Test public void bannerProgressRequiresRealTimes()throws Exception{
+        JSONObject data=new JSONObject("{now:{title:'News',start:1700000000},next:{title:'Weather',start:1700001000}}");
+        assertEquals(.5f,Programme.read(data,1700000500000L).progress,.001f);
+        assertEquals(-1f,Programme.read(data,1700001000000L).progress,0f);
+        assertEquals(-1f,Programme.read(new JSONObject(),1700000000000L).progress,0f);
+    }
     @Test public void noInventedCurrentSlot() throws Exception {
         assertEquals("",Programme.read(new JSONObject("{videos:[{title:'Old',start:100}]}"),1700000000000L).now);
         Programme p=Programme.read(new JSONObject("{epg:{now:{name:'News'},next:{title:'Sport'}}}"),1700000000000L);

@@ -11,9 +11,23 @@ import java.util.function.IntConsumer;
 /** One modal surface for browse, player, settings and confirmation flows. */
 public final class GlassDialog extends Dialog {
     public static final class Choice {
-        final String title,description;
+        final String title,description,badge;
         public Choice(String title){this(title,"");}
-        public Choice(String title,String description){this.title=title;this.description=description==null?"":description;}
+        public Choice(String title,String description){this(title,description,"");}
+        Choice(String title,String description,String badge){
+            this.title=title;this.description=description==null?"":description;this.badge=badge;
+        }
+        static Choice source(Models.Stream stream){
+            return new Choice(stream.name,stream.provider+(stream.description.isEmpty()?"":" · "+stream.description),StreamChoice.badges(stream));
+        }
+        TextView formatBadge(Glass g){
+            TextView view=g.text(badge,12,g.accent(),true);
+            view.setSingleLine();view.setEllipsize(TextUtils.TruncateAt.END);
+            view.setPadding(g.u(8),g.u(2),g.u(8),g.u(2));
+            android.graphics.drawable.GradientDrawable bg=new android.graphics.drawable.GradientDrawable();
+            bg.setCornerRadius(g.u(7));bg.setColor(0x242fcba9);view.setBackground(bg);
+            return view;
+        }
     }
     private final Glass g;
     private final LinearLayout box,actions;
@@ -25,7 +39,7 @@ public final class GlassDialog extends Dialog {
 
     public GlassDialog(Glass g,String title,String message){
         super(g.activity);this.g=g;requestWindowFeature(Window.FEATURE_NO_TITLE);
-        box=g.column();g.pad(box,30,26);box.setBackground(g.surface(28));box.setClipToOutline(true);
+        box=g.column();g.pad(box,30,26);g.overlay(box,28);
         LinearLayout brand=g.row();brand.addView(g.icon("logo",Glass.MINT,28));g.gap(brand,10);
         TextView wordmark=g.text("LUMA",11,Glass.MINT,true);wordmark.setLetterSpacing(.2f);brand.addView(wordmark);box.addView(brand);
         g.spacer(box,18);TextView heading=g.text(title,28,Glass.WHITE,true);heading.setMaxLines(2);heading.setEllipsize(TextUtils.TruncateAt.END);box.addView(heading);
@@ -62,13 +76,19 @@ public final class GlassDialog extends Dialog {
             final int index=n;Choice choice=choices.get(n);boolean checked=n==selected,detail=!choice.description.isEmpty();
             FrameLayout row=new FrameLayout(g.activity);g.focus(row,18,null);row.setBackground(g.panel(18,checked));
             row.setOnFocusChangeListener((v,focused)->{v.setBackground(g.panel(18,focused||checked));v.setElevation(focused?g.u(4):0);});
-            row.setSelected(checked);row.setContentDescription(choice.title+(checked?", selected":"")+(detail?", "+choice.description:""));
+            int extra=choice.badge.isEmpty()?0:25;
+            if(extra>0){
+                TextView badge=choice.formatBadge(g);badge.setMaxWidth(g.u(575));
+                FrameLayout.LayoutParams pos=new FrameLayout.LayoutParams(-2,g.u(22));
+                pos.leftMargin=g.u(18);pos.topMargin=g.u(36);row.addView(badge,pos);
+            }
+            row.setSelected(checked);row.setContentDescription(choice.title+" "+choice.badge+(checked?", selected":"")+(detail?", "+choice.description:""));
             TextView label=g.text(choice.title.replace('\n',' '),17,checked?Glass.MINT:Glass.WHITE,true);label.setSingleLine();label.setEllipsize(TextUtils.TruncateAt.END);
             FrameLayout.LayoutParams lp=new FrameLayout.LayoutParams(-1,g.u(25));lp.leftMargin=g.u(18);lp.rightMargin=g.u(50);lp.topMargin=g.u(detail?10:15);row.addView(label,lp);
-            if(detail){TextView subtitle=g.text(choice.description.replace('\n',' '),13,Glass.MUTED,false);subtitle.setMaxLines(2);subtitle.setEllipsize(TextUtils.TruncateAt.END);FrameLayout.LayoutParams sub=new FrameLayout.LayoutParams(-1,g.u(36));sub.leftMargin=g.u(18);sub.rightMargin=g.u(50);sub.topMargin=g.u(37);row.addView(subtitle,sub);}
+            if(detail){TextView subtitle=g.text(choice.description.replace('\n',' '),13,Glass.MUTED,false);subtitle.setMaxLines(2);subtitle.setEllipsize(TextUtils.TruncateAt.END);FrameLayout.LayoutParams sub=new FrameLayout.LayoutParams(-1,g.u(36));sub.leftMargin=g.u(18);sub.rightMargin=g.u(50);sub.topMargin=g.u(37+extra);row.addView(subtitle,sub);}
             if(checked){View mark=g.icon("check",Glass.MINT,22);FrameLayout.LayoutParams p=new FrameLayout.LayoutParams(g.u(22),g.u(22),Gravity.RIGHT|Gravity.CENTER_VERTICAL);p.rightMargin=g.u(18);row.addView(mark,p);}
             row.setOnClickListener(v->{if(!isShowing())return;dismiss();action.accept(index);});
-            int rowHeight=detail?82:56;list.addView(row,new LinearLayout.LayoutParams(-1,g.u(rowHeight)));rows.add(row);height+=rowHeight;
+            int rowHeight=(detail?82:56)+extra;list.addView(row,new LinearLayout.LayoutParams(-1,g.u(rowHeight)));rows.add(row);height+=rowHeight;
             if(n+1<choices.size()){g.spacer(list,8);height+=8;}
         }
         FrameLayout viewport=new FrameLayout(g.activity);viewport.setOutlineProvider(ViewOutlineProvider.BOUNDS);viewport.setClipToOutline(true);viewport.setClipChildren(true);

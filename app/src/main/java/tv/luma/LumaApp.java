@@ -78,6 +78,21 @@ public final class LumaApp extends Application {
         // Serialize against queued writes so another account can never receive this account's progress.
         synchronized(libraryLock){authKey="";accountName="";addons=Collections.emptyList();library.clear();pending.clear();guest=false;vault.clear();}
     }
+    PersonalRows personalRows(String page){
+        List<JSONObject> snapshot;
+        synchronized(libraryLock){snapshot=new ArrayList<>(library.values());}
+        PersonalRows rows=new PersonalRows(snapshot,page);
+        rows.continuing.removeIf(this::hiddenFromContinue);
+        return rows;
+    }
+    private String hiddenKey(Title t){
+        String key=authKey+"|"+t.type+"|"+t.id;
+        return "hiddenContinue."+UUID.nameUUIDFromBytes(key.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+    }
+    boolean hiddenFromContinue(Title t){return settings.getBoolean(hiddenKey(t),false);}
+    void hideFromContinue(Title t){settings.edit().putBoolean(hiddenKey(t),true).apply();}
+    void restoreContinuing(Title t){settings.edit().remove(hiddenKey(t)).apply();}
+
     public List<Title> libraryTitles(boolean continueOnly){
         List<JSONObject> rows=new ArrayList<>();synchronized(libraryLock){rows.addAll(library.values());}
         rows.sort((a,b)->text(b.optJSONObject("state")==null?b:b.optJSONObject("state"),"lastWatched").compareTo(text(a.optJSONObject("state")==null?a:a.optJSONObject("state"),"lastWatched")));
@@ -86,6 +101,7 @@ public final class LumaApp extends Application {
             if(continueOnly ? continueWatching(item) : !item.optBoolean("removed")&&!item.optBoolean("temp"))
                 out.add(new Title(item));
         }
+        if(continueOnly)out.removeIf(this::hiddenFromContinue);
         return out;
     }
     // Earlier versions synced channel offsets. Keep these accessible only in Live.
