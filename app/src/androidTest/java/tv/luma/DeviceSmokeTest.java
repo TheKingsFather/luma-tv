@@ -80,7 +80,7 @@ public class DeviceSmokeTest {
         }finally{instrumentation.runOnMainSync(activity::finish);instrumentation.waitForIdleSync();}
     }
     private View findText(View root,String label){if(root instanceof TextView&&label.contentEquals(((TextView)root).getText()))return root;if(root instanceof ViewGroup){ViewGroup group=(ViewGroup)root;for(int i=0;i<group.getChildCount();i++){View match=findText(group.getChildAt(i),label);if(match!=null)return match;}}return null;}
-    private View firstPoster(View root){if(root instanceof LinearLayout&&root.isClickable()&&root.getContentDescription()!=null)return root;if(root instanceof ViewGroup){ViewGroup group=(ViewGroup)root;for(int i=0;i<group.getChildCount();i++){View match=firstPoster(group.getChildAt(i));if(match!=null)return match;}}return null;}
+    private View firstPoster(View root){if(root instanceof PosterCard&&root.isClickable()&&root.getContentDescription()!=null)return root;if(root instanceof ViewGroup){ViewGroup group=(ViewGroup)root;for(int i=0;i<group.getChildCount();i++){View match=firstPoster(group.getChildAt(i));if(match!=null)return match;}}return null;}
     private boolean hasImage(View root){if(root instanceof ImageView&&((ImageView)root).getDrawable()!=null)return true;if(root instanceof ViewGroup){ViewGroup group=(ViewGroup)root;for(int i=0;i<group.getChildCount();i++)if(hasImage(group.getChildAt(i)))return true;}return false;}
     private void capture(Activity activity,String name)throws Exception{
         instrumentation.runOnMainSync(()->activity.getWindow().getDecorView().invalidate());instrumentation.waitForIdleSync();Thread.sleep(600);
